@@ -154,3 +154,13 @@ Upon successful execution, the pipeline generates:
 ## 🔒 Security & Privacy Note
 
 All processing (OCR extraction, NER inference, regex scanning, and redaction) is performed **100% locally** or within your container instance. No document text or extracted PII is sent to external API endpoints.
+
+## anamika_ner (library for Spark and Ray workers)
+
+`app/anamika_ner` exposes the engine as a library: `load(dir_or_blob_url, expected_sha256)`
+verifies every model file against a pinned manifest digest (`model-manifest.json`),
+`spans(texts)` returns character spans, `redact(texts, Policy())` replaces them.
+Inference is offline and nothing logs input text. Adapters: `anamika_ner.actor.NerActor`
+(Ray) and `anamika_ner.spark.ner_map_in_arrow`. Install with `pip install .[engine,spark]`;
+tests: `pytest` (a fake engine; set `ANAMIKA_NER_REAL_MODEL_DIR` and
+`ANAMIKA_NER_REAL_SHA256` for the optional real-model test).
