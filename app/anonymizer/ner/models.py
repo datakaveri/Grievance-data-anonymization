@@ -147,6 +147,27 @@ def torch_threads() -> int:
 # model_id -> loaded pipeline (None when loading failed, so it is not retried).
 _PIPELINE_CACHE: Dict[str, object] = {}
 
+# When set (anamika_ner.load), models are read from <dir>/<spec.key>/ and ONLY
+# from there. The directory has been hash-verified against a pinned digest, so
+# a cache miss must fail, never fall through to a Hub download of unpinned bytes.
+_LOCAL_MODEL_DIR: Optional[str] = None
+
+
+def use_local_model_dir(path: Optional[str]) -> None:
+    """Load models from a verified directory (None goes back to the HF cache)."""
+    global _LOCAL_MODEL_DIR
+    _LOCAL_MODEL_DIR = path
+    _PIPELINE_CACHE.clear()
+
+
+def _local_path(model_id: str) -> Optional[str]:
+    if _LOCAL_MODEL_DIR is None:
+        return None
+    for spec in NER_MODELS:
+        if spec.model_id == model_id:
+            return os.path.join(_LOCAL_MODEL_DIR, spec.key)
+    return os.path.join(_LOCAL_MODEL_DIR, model_id.replace("/", "--"))
+
 
 def _maybe_quantize(model, model_id: str):
     """Return the INT8-quantized model when NER_QUANTIZE is set, else `model` itself."""
@@ -183,10 +204,14 @@ def load_ner_pipeline(model_id: str, use_fast: bool = True) -> Optional[object]:
     if not TRANSFORMERS_AVAILABLE:
         return None
     try:
+        local = _local_path(model_id)
         try:
-            tokenizer = AutoTokenizer.from_pretrained(model_id, use_fast=use_fast, local_files_only=True)
-            model = AutoModelForTokenClassification.from_pretrained(model_id, local_files_only=True)
+            source = local or model_id
+            tokenizer = AutoTokenizer.from_pretrained(source, use_fast=use_fast, local_files_only=True)
+            model = AutoModelForTokenClassification.from_pretrained(source, local_files_only=True)
         except OSError:
+            if local:
+                raise
             token = os.getenv("HF_TOKEN") or None
             tokenizer = AutoTokenizer.from_pretrained(model_id, token=token, use_fast=use_fast)
             model = AutoModelForTokenClassification.from_pretrained(model_id, token=token)
