@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "anamika-ner"
+version = "0.1.0"
+description = "SKALD NER engine as a library: verified model loading, spans, redaction; Ray and Spark adapters"
+requires-python = ">=3.10"
+dependencies = ["pandas>=2.0.0,<3.0.0"]
+
+[project.optional-dependencies]
+# The models themselves (not needed for rules-only use or the unit tests).
+engine = [
+    "torch>=2.0.0", "transformers>=4.40.0", "sentencepiece", "protobuf<6.0.0,>=3.20.2",
+    "spacy>=3.7.0", "wordfreq>=3.1.0",
+]
+spark = ["pyarrow>=14"]
+ray = ["ray>=2.9"]
+azure = ["azure-storage-blob>=12.19", "azure-identity>=1.15"]
+test = ["pytest", "pyarrow>=14"]
+
+[tool.setuptools]
+# Both packages live under app/ because the existing entry scripts
+# (app/batch_pipeline.py, the Dockerfile) import `anonymizer` from there.
+package-dir = { "" = "app" }
+packages = [
+    "anamika_ner", "anonymizer", "anonymizer.debug", "anonymizer.jobs",
+    "anonymizer.ner", "anonymizer.rules",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["app"]
+markers = ["slow: needs real model weights (ANAMIKA_NER_REAL_MODEL_DIR)"]
