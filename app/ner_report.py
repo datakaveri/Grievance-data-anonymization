@@ -7,6 +7,12 @@
 Runs the rule scanner and each NER model separately and writes a 4-sheet Excel
 workbook plus per-model JSON files. An evaluation tool; it redacts nothing.
 The work is done by the `report` package.
+
+FUTURE (marked 2026-11-26): this evaluation tool writes the detected text into its
+reports, unlike the anonymisation job, which never logs or reports what it found.
+Kept on purpose for model evaluation on synthetic or approved data; to be removed
+or reworked (counts and labels only) before this branch is used as a service image.
+Never run it on real personal data outside an approved environment.
 """
 
 import sys

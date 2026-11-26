@@ -329,3 +329,12 @@ Inference is offline and nothing logs input text. Adapters: `anamika_ner.actor.N
 (Ray) and `anamika_ner.spark.ner_map_in_arrow`. Install with `pip install .[engine,spark]`;
 tests: `pytest` (a fake engine; set `ANAMIKA_NER_REAL_MODEL_DIR` and
 `ANAMIKA_NER_REAL_SHA256` for the optional real-model test).
+
+
+## Marked for future work
+
+- `app/ner_report.py` and `app/report/` (the NER comparison report) write detected
+  text into their workbooks and JSON. They are evaluation tools, not part of the
+  service entry point (`app/batch_pipeline.py`), and are kept for now. Before this
+  branch becomes a service image they should be removed or changed to report
+  counts and labels only. (Marked 2026-11-26.)
