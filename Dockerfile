@@ -68,6 +68,13 @@ RUN --mount=type=secret,id=hf_token,env=HF_TOKEN \
 # Environment Variables
 ENV HF_TOKEN=""
 
+# Image version, readable with `docker inspect` (2026-11-26). Releases until v1.3
+# carried none, so the only way to tell images apart was the registry digest.
+# 1.4.0 = the v1.3 engine, now built from git, plus the anamika_ner library.
+LABEL org.opencontainers.image.title="skald-fta" \
+      org.opencontainers.image.version="1.4.0" \
+      org.opencontainers.image.source="https://github.com/datakaveri/Grievance-data-anonymization"
+
 # Create the mount points. These are absolute paths under /, NOT /app/app —
 # the entrypoint below reads /app/data and writes /app/output, which is where
 # docker-compose.yml and the README mount the host directories.
