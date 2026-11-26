@@ -24,7 +24,8 @@ Three layers, read top-down:
          generic.py        e-mail, card, IP, numeric dates, user/patient IDs, age, deny list
          india.py          Aadhaar, PAN, DL, phones (+91), Hindi dates, reference numbers,
                            catch-all IDs, PIN codes, Hindi word lists
-         haryana.py        PPP family ID, Haryana record words, Haryana NER exemptions
+         haryana.py        PPP family ID, complaint number, Haryana record words,
+                           NER exemptions, review fixes (names next to S/o, posts, "Ke House")
          __init__.py       the order rules run in (it decides ties)
        scanner.py        HOW: runs the rules over each line -> PiiHit / cell detections
     3. Model-based detection (names, places, organisations)

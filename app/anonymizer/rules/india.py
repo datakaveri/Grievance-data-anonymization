@@ -130,26 +130,37 @@ def verhoeff_valid(number: str) -> bool:
 # Aadhaar after its label (English or Hindi), any spacing, checksum not required:
 # the label already says what the number is, and a typo in it is still personal.
 #   catches:  "Aadhaar No 234567890124" (#34), "आधार कार्ड नं. 2345 6789 0123",
-#             "UIDAI: 2345-6789-0123"
+#             "UIDAI: 2345-6789-0123", "Aadhaar: 2345  6789  0124" (up to 3 spaces or
+#             hyphens between groups, in any mix; a single one was all that matched
+#             before, so double-spaced numbers leaked: Kailash, 2026-11-10)
 AADHAAR_LABELLED = RegexRule(
     "Aadhaar",
     re.compile(
         r"(?i:Aadhaa?r|Adhaa?r|UIDAI|आधार)(?:\s*(?i:card|कार्ड))?"
         rf"(?:\s*{NUM_MARKER})?[\s:\-.]*"
-        r"(\d{4}[\s\-]?\d{4}[\s\-]?\d{4})(?!\d)"
+        r"(\d{4}[\s\-]{0,3}\d{4}[\s\-]{0,3}\d{4})(?!\d)"
     ),
     group=1,
     source="Contextual Regex",
 )
 
-# Aadhaar without a label: 12 digits starting 2-9, as 4+4+4 with the same
-# separator twice (\1) or unbroken. Not part of a longer digit run on either side.
-#   catches:  "2345 6789 0124", "2345-6789-0124", "234567890124" (checksum OK)
-#   ignores:  an unbroken 12-digit run that fails the checksum — far more often an
-#             account or reference number (the catch-all ID rule hashes it anyway).
+# Aadhaar without a label: 12 digits starting 2-9, as 4+4+4 with the same single
+# separator twice (\1), with 1-3 spaces/hyphens in any mix, or unbroken. Not part of
+# a longer digit run on either side (up to 3 separators away).
+#   catches:  "2345 6789 0124", "2345-6789-0124" (no checksum needed, as before),
+#             "2345  6789  0124", "2345 6789  0124" and "234567890124" (checksum OK)
+#   ignores:  an unbroken or loosely spaced 12-digit run that fails the checksum —
+#             far more often an account, reference or amount (the catch-all ID rule
+#             hashes it anyway). The loose spacing was added on 2026-11-10 (Kailash):
+#             double-spaced Aadhaar numbers leaked; the checksum keeps it from
+#             catching more than it should.
 AADHAAR = RegexRule(
     "Aadhaar",
-    re.compile(r"(?<!\d)(?<!\d[\s\-])[2-9]\d{3}([\s\-]?)\d{4}\1\d{4}(?!\d|[\s\-]\d)"),
+    re.compile(
+        r"(?<!\d)(?<!\d[\s\-])(?<!\d[\s\-]{2})(?<!\d[\s\-]{3})[2-9]\d{3}"
+        r"(?:([\s\-])\d{4}\1\d{4}|[\s\-]{1,3}\d{4}[\s\-]{1,3}\d{4}|\d{8})"
+        r"(?!\d|[\s\-]{1,3}\d)"
+    ),
     accept=lambda m, line: bool(m.group(1)) or verhoeff_valid(m.group(0)),
 )
 
@@ -157,16 +168,37 @@ AADHAAR = RegexRule(
 # Banking & payments
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Bank account number (9-18 digits) after an English or Hindi account label.
+# Bank account number after an English or Hindi account label: 9-20 letters and
+# digits with at least 6 digits (loan accounts mix letters in: "7640NDO00266557").
 #   catches:  "Account No. 6000012340" (the dot was missing from the original
-#             rule, so this leaked), "A/C No. 200012300", "खाता संख्या 123456789"
+#             rule, so this leaked), "A/C No. 200012300", "खाता संख्या 123456789",
+#             "खाता न: 1095043000", "ऋण खाता सं० 7640NDO00266557" (both were hidden
+#             only by the catch-all ID rule until the grievance configs turned it off)
 #   ignores:  bare 9-18 digit runs with no label (too many other numbers look alike).
 BANK_ACCOUNT = RegexRule(
     "Bank_Account",
     re.compile(
         r"(?i:Bank\s*Account(?:\s*Number|\s*No)?|SBI\s*Account|Account\s*No|Account\s*Number"
-        r"|A/c(?:\s*No)?|खाता(?:\s*(?:संख्या|सं|नं|नंबर)\.?)?)"
-        rf"[_\-:\s.०]*(\d{{9,18}}){NO_ALNUM_AFTER}"
+        rf"|A/c(?:\s*No)?|खाता(?:\s*(?:{NUM_MARKER}|न(?=\s*:)))?)"
+        rf"[_\-:\s.०]*((?=(?:[A-Za-z]*\d){{6}})[A-Za-z0-9]{{9,20}}){NO_ALNUM_AFTER}"
+    ),
+    group=1,
+    source="Contextual Regex",
+)
+
+# Ration card number after its label, with a card type (SBPL, BPL, AAY, OPH),
+# brackets or a marker allowed in between. Hashed (label Ration_Card).
+#   catches:  "राशन कार्ड SBPL ( 066000000011)", "राशन कार्ड (क्रमांक: 066000000022)",
+#             "Ration Card No. 1234567890"
+#   note:     these were hidden only by the catch-all ID rule until the grievance
+#             configs turned it off (keep_rule_labels).
+RATION_CARD = RegexRule(
+    "Ration_Card",
+    re.compile(
+        r"(?i:ration\s*card|राशन\s*कार्ड)(?:\s*(?i:no|number|नं|नंबर|संख्या|क्रमांक|सं)\.?[०0]?)?"
+        r"[\s:\-.()#]*(?:(?i:SBPL|BPL|APL|AAY|OPH|PHH|NFSA)[\s:\-.()#]*)?"
+        r"(?:(?:क्रमांक|संख्या|नं|No)\.?[०0]?[\s:\-.()#]*)?"
+        rf"(\d{{8,15}}){NO_ALNUM_AFTER}"
     ),
     group=1,
     source="Contextual Regex",
@@ -220,11 +252,26 @@ _MOBILE_DIGITS = (
 #   catches:  "9876543210", "80000-12345" (#21), "97000 12345" (#43),
 #             "94000-12345" (#51), "+91 98765 43210", "(+91) 9876543210",
 #             "0091 9876543210", "91-9876543210", "987 654 3210"
+#             "(7000012345)" — a bracket right before is fine; an earlier version
+#             refused it, and the catch-all ID rule was all that hid such numbers
 #   ignores:  "Section 91 1000 2000" (not a mobile grouping), digits that are
-#             part of a longer number (no digit, "+" or "(" right before).
+#             part of a longer number (no digit or "+" right before).
 MOBILE = RegexRule(
     "Phone_Number",
-    re.compile(rf"(?<![\d+(])(?:{_COUNTRY_CODE}|91{_PHONE_SEP}|0)?{_MOBILE_DIGITS}(?!\d)"),
+    re.compile(rf"(?<![\d+])(?:{_COUNTRY_CODE}|91{_PHONE_SEP}|0)?{_MOBILE_DIGITS}(?!\d)"),
+)
+
+# Any 8-11 digits right after a phone label, even when not a valid number: a
+# typo like "मो0 नं0-912345678" (9 digits) is still someone's phone number.
+#   catches:  "मो0 नं0-912345678", "Mob. No. 98765 4321", "मोबाइल नंबर 9876543"
+PHONE_LABELLED = RegexRule(
+    "Phone_Number",
+    re.compile(
+        r"(?<![A-Za-z\u0900-\u097F])(?i:mob(?:ile)?|ph(?:one)?|contact|मो|मोबाइल|मोबाईल|फोन|फ़ोन|संपर्क)\.?[०0o]?"
+        rf"(?:\s*{NUM_MARKER})?[\s:\-.]*(\d(?:[\s\-]?\d){{7,10}}){NO_ALNUM_AFTER}"
+    ),
+    group=1,
+    source="Contextual Regex",
 )
 
 # Landline: STD code + subscriber number (the "national" part, 9-10 digits),

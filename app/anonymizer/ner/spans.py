@@ -32,6 +32,10 @@ class NerEntity:
     end_char    offset just past its last character
     models      labels of the models whose spans make up this entity (any type);
                 the false-positive filters treat "found by one model" more strictly
+    category_scores
+                best score of every category merged into this entity, e.g.
+                {"LOCATION": 0.97, "PERSON": 0.81} for "Ramesh Kumar Nagar" — so a
+                config that keeps places can still redact a name typed LOCATION
     """
 
     category: str
@@ -41,6 +45,7 @@ class NerEntity:
     start_char: int = 0
     end_char: int = 0
     models: List[str] = field(default_factory=list)
+    category_scores: Dict[str, float] = field(default_factory=dict)
 
 
 # Characters a span never grows across: whitespace, slash, backslash, colon,
@@ -177,6 +182,7 @@ def merge_line_spans(spans: List[Dict], line: str) -> List[NerEntity]:
                 "score": float(s["score"]),
                 "text": clean,
                 "models": {s["model"]} if s.get("model") else set(),
+                "cat_scores": {s["cat"]: float(s["score"])},
             }
         )
     if not snapped:
@@ -194,9 +200,10 @@ def merge_line_spans(spans: List[Dict], line: str) -> List[NerEntity]:
                     target = m
                     break
         if target is None:
-            same_type.append({**s, "models": set(s["models"])})
+            same_type.append({**s, "models": set(s["models"]), "cat_scores": dict(s["cat_scores"])})
             continue
         target["models"] |= s["models"]
+        target["cat_scores"][s["cat"]] = max(target["cat_scores"][s["cat"]], s["score"])
         target["text"], target["start"], target["end"] = _clean_entity_text(
             line, min(target["start"], s["start"]), max(target["end"], s["end"])
         )
@@ -220,8 +227,13 @@ def merge_line_spans(spans: List[Dict], line: str) -> List[NerEntity]:
         text, start, end = _clean_entity_text(
             line, min(g["start"] for g in group), max(g["end"] for g in group)
         )
+        cat_scores: Dict[str, float] = {}
+        for g in group:
+            for cat, score in g["cat_scores"].items():
+                cat_scores[cat] = max(cat_scores.get(cat, 0.0), score)
         merged.append(
-            {**best, "start": start, "end": end, "text": text, "models": set().union(*(g["models"] for g in group))}
+            {**best, "start": start, "end": end, "text": text,
+             "models": set().union(*(g["models"] for g in group)), "cat_scores": cat_scores}
         )
 
     entities: List[NerEntity] = []
@@ -242,6 +254,7 @@ def merge_line_spans(spans: List[Dict], line: str) -> List[NerEntity]:
                 start_char=m["start"] + 1,
                 end_char=m["end"],
                 models=sorted(m["models"]),
+                category_scores={cat: round(score, 4) for cat, score in m["cat_scores"].items()},
             )
         )
     return entities

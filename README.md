@@ -44,7 +44,8 @@ app/
 │   │   ├── india.py            Aadhaar, PAN, DL, vehicle, voter ID, passport, bank, IFSC, UPI,
 │   │   │                       GSTIN, ABHA, phones, Hindi dates, reference numbers, catch-all IDs,
 │   │   │                       PIN codes, Hindi word lists
-│   │   ├── haryana.py          PPP family ID, Haryana record words, Haryana NER exemptions
+│   │   ├── haryana.py          PPP family ID, complaint number, Haryana record words,
+│   │   │                       NER exemptions, review fixes: names next to S/o, posts, "Ke House"
 │   │   └── __init__.py         the order the rules run in (it decides ties)
 │   ├── scanner.py           2. HOW: run the rules over each line
 │   ├── ner/                 3. model detection
@@ -95,10 +96,10 @@ motivated it.
 | Bank account | `******0000` |
 | Card | `XXXX-XXXX-XXXX-1111` |
 | E-mail | `ra****@gmail.com` |
-| Date | `XX-XX-2025` (year kept) |
+| Date | `XX-XX-2025` (4-digit year kept); `XX-XX` when the year is not written in full |
 | PIN code | `132XXX` |
 | Age | kept |
-| Everything else (PPP / Voter ID / reference and ID numbers / IFSC / UPI …) | SHA-256 of a per-column random salt + value |
+| Everything else (complaint number / PPP / Voter ID / reference and ID numbers / IFSC / UPI …) | HMAC-SHA256 keyed by the salt, as SKALD 4's `hashing_with_salt`. Salt: `ANON_HASH_SALTS_FILE` when set — SKALD's own key file, so a value hashes as in SKALD's column: `tabular_hash_salts.json` (complaint number → `regno` salt, PPP ID → `pppid`, phone → `mobile`, anything else → `free_text`, which the file must hold) or `nested_json_salt.json` (its one `hash_salt`). Else `ANON_HASH_SALT` (one salt everywhere), else a random salt per column and run. Never put a salt in a config, and keep the key file outside this repository: it is public. |
 
 ---
 
@@ -155,8 +156,11 @@ Anonymizes configured columns of a CSV / XLSX / JSON table. Settings live in the
 | `normalize_source_text` | `true` | Run the cleanup step. The staged CSV carries the cleaned text. |
 | `reference_keywords` | built-in | Regexes for record labels that are also ordinary words ("Case No. 45", "मकान नं. 1919"): a "No." marker or a number/year shape (`45/2025`) must follow. The number, and further numbers of a list ("No. 140 & 141"), are hashed. Replaces the default list (India + Haryana, see `rules/`); `[]` turns it off. |
 | `strong_reference_keywords` | built-in | Labels always followed by their number (FIR, मुकदमा, अभियोग, खसरा, ID…): the marker is optional ("FIR 140"). |
-| `ner_allow_terms` | `[]` | Local terms the models tag that are never personal ("ATR", "Jan Samvaad"). Matched against the whole entity, ignoring case, spacing and common spelling variants. Build it from the debug `debug_ner_terms.json` report — but never add officials' names, which also rank high there. |
+| `ner_allow_terms` | `[]` | Local terms the models tag that are never personal ("ATR", "Jan Samvaad"). Matched against the whole entity, ignoring case, spacing and common spelling variants. They also clear the same text when the context rule takes it for a name ("hamare" in "hamare ke ghar"); the deny and official-post lists still win. Build it from the debug `debug_ner_terms.json` report — but never add officials' names, which also rank high there. |
 | `ner_deny_terms` | `[]` | Names a reviewer confirmed the models miss; always redacted as PERSON wherever they appear as whole words. Real names belong here, in the config next to the data, never in code. |
+| `ner_redact_labels` | `["PERSON", "LOCATION", "ORGANIZATION"]` | Model entity types to redact. `["PERSON"]` leaves place and organisation names in the text; a name the models merged into a place ("Ramesh Kumar Nagar" typed LOCATION) is still redacted when its PERSON score reaches `minimum_confidence`. Regex rules (phones, PIN codes, IDs …) are not affected. |
+| `official_post_terms` | `[]` | An official's post with its place or office ("ACP City Sonipat", "SDO(PR) Hisar-2"), which points to one person. Always redacted as ORGANIZATION, as whole words in any case and spacing, longest term first — also when `ner_redact_labels` keeps organisations. The grievance configs list the posts the models found in each table's earlier runs. |
+| `keep_rule_labels` | `[]` | Rule labels whose detections are left in the text. The grievance configs set `["Reference_Number", "ID_Number"]`: labelled numbers (FIR, khasra, house, plot …) and unlabelled IDs stay visible, while complaint numbers (`Complaint_ID`) and identity numbers (Aadhaar, PAN, PPP, phone, bank, voter ID, DL, vehicle, passport, e-mail) keep their own rules. |
 
 `source_input_path` (in the dataset object) points at the input; without it the job
 uses the single data file in `data/`, as SKALD does.

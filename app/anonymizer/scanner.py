@@ -40,6 +40,8 @@ DISPLAY_NAMES: Dict[str, str] = {
     "GSTIN": "GSTIN",
     "ABHA": "ABHA Health ID",
     "UPI_ID": "UPI ID",
+    "Complaint_ID": "Complaint Number",
+    "Ration_Card": "Ration Card Number",
 }
 
 
