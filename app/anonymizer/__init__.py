@@ -4,6 +4,7 @@ Three layers, read top-down:
 
   ENTRY SCRIPTS (app/*.py) — command line only
        batch_pipeline.py   -> jobs/table.py          (the Docker entrypoint)
+                           -> jobs/fhir_bundle.py    (same entrypoint, config with fhir_bundle)
        json_remarks.py     -> jobs/nested_json.py
        model_setup.py      download / cache the NER models
        ner_report.py       -> the separate `report` package (diagnostic tool)
@@ -11,6 +12,8 @@ Three layers, read top-down:
   JOBS (jobs/) — one per input shape: read input -> (column, text) pairs ->
   pipeline.anonymize() -> write each result back where it came from
        jobs/table.py         columns of a table -> staged CSV for SKALD + audit JSON
+       jobs/fhir_bundle.py   free-text paths of FHIR Bundles -> same bundles + audit +
+                             manifest for the enclave (fhir/: paths, XHTML, bundle context)
        jobs/nested_json.py   *remark* fields of nested JSON -> same JSON + report
        config.py             find / validate the dataset config:
                                DetectionSettings  (how to detect; every job)
@@ -24,7 +27,8 @@ Three layers, read top-down:
          generic.py        e-mail, card, IP, numeric dates, user/patient IDs, age, deny list
          india.py          Aadhaar, PAN, DL, phones (+91), Hindi dates, reference numbers,
                            catch-all IDs, PIN codes, Hindi word lists
-         haryana.py        PPP family ID, Haryana record words, Haryana NER exemptions
+         haryana.py        PPP family ID, complaint number, Haryana record words,
+                           NER exemptions, review fixes (names next to S/o, posts, "Ke House")
          __init__.py       the order rules run in (it decides ties)
        scanner.py        HOW: runs the rules over each line -> PiiHit / cell detections
     3. Model-based detection (names, places, organisations)
@@ -37,7 +41,7 @@ Three layers, read top-down:
        redaction.py      pool rule + model detections, apply the per-type policy
 
   shared:  text.py       word positions, Indic-aware word characters, script detection
-  debug/:  profiling.py, reports.py — timing and attribution reports of debug runs
+  debug/:  profiling.py — step timing and peak memory of debug runs (no reports: they would hold personal text)
 
 The NER comparison report (app/ner_report.py) lives in the separate `report`
 package and reuses steps 2 and 3 on documents, line by line.

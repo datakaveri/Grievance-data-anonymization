@@ -22,9 +22,10 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .rules import ScanOptions
+from .scanner import DISPLAY_NAMES
 
 # skald-image's own config. It may sit in the same mounted directory and must
 # never be mistaken for this app's config (fetch_data.py treats its presence as
@@ -32,7 +33,14 @@ from .rules import ScanOptions
 RESERVED_CONFIG_NAMES = {"pipeline_config.json"}
 
 # Settings that must be lists of strings when present.
-_STRING_LIST_KEYS = ("reference_keywords", "strong_reference_keywords", "ner_allow_terms", "ner_deny_terms")
+_STRING_LIST_KEYS = (
+    "reference_keywords", "strong_reference_keywords", "ner_allow_terms", "ner_deny_terms", "ner_redact_labels",
+    "official_post_terms", "keep_rule_labels",
+)
+
+# Entity types the models produce (ner/inference.py). ner_redact_labels picks
+# which of them are redacted; by default all are.
+MODEL_LABELS = ("PERSON", "LOCATION", "ORGANIZATION")
 
 
 class BatchError(RuntimeError):
@@ -76,14 +84,22 @@ def resolve_config_file(config_arg: Path) -> Path:
     return candidates[0]
 
 
-def load_dataset_config(config_path: Path) -> Dict[str, Any]:
-    """Read the config file and return the dataset object named by `data_type`."""
+def load_config_file(config_path: Path) -> Dict[str, Any]:
+    """Read the whole config file (a JSON object)."""
     try:
         with config_path.open(encoding="utf-8") as fh:
             config = json.load(fh)
     except Exception as exc:
         raise BatchError(f"Could not read config {config_path}: {exc}") from exc
-    if not isinstance(config, dict) or not isinstance(config.get("data_type"), str):
+    if not isinstance(config, dict):
+        raise BatchError(f"Config {config_path} must be a JSON object")
+    return config
+
+
+def load_dataset_config(config_path: Path) -> Dict[str, Any]:
+    """Read the config file and return the dataset object named by `data_type`."""
+    config = load_config_file(config_path)
+    if not isinstance(config.get("data_type"), str):
         raise BatchError("Config must contain a string field: data_type")
     dataset = config.get(config["data_type"])
     if not isinstance(dataset, dict):
@@ -106,7 +122,12 @@ class DetectionSettings:
     minimum_confidence     model detections below this are ignored (default 0)
     normalize_source_text  run cleanup.normalize_source_text first (default on)
     ner_batch_size         lines per inference call; None = NER_CORPUS_BATCH_SIZE
-    ner_allow_terms        local terms the models tag that are never personal
+    ner_allow_terms        local terms the models tag that are never personal; they also
+                           clear the context rule's PERSON guesses (rules/haryana.py)
+    ner_redact_labels      model entity types to redact (default: all of MODEL_LABELS);
+                           ["PERSON"] leaves place and organisation names in the text
+    keep_rule_labels       rule labels whose detections are left in the text, e.g.
+                           ["Reference_Number", "ID_Number"] (default: none)
     scan_options           reference-keyword lists and deny terms for the rules
     """
 
@@ -114,6 +135,8 @@ class DetectionSettings:
     normalize_source_text: bool = True
     ner_batch_size: Optional[int] = None
     ner_allow_terms: List[str] = field(default_factory=list)
+    ner_redact_labels: Tuple[str, ...] = MODEL_LABELS
+    keep_rule_labels: Tuple[str, ...] = ()
     scan_options: ScanOptions = field(default_factory=ScanOptions)
 
     @classmethod
@@ -123,12 +146,28 @@ class DetectionSettings:
             value = block.get(key)
             if value is not None and (not isinstance(value, list) or not all(isinstance(k, str) for k in value)):
                 raise BatchError(f"free_text_anonymization.{key} must be a list of strings")
+        redact_labels = block.get("ner_redact_labels")
+        unknown = sorted(set(redact_labels or []) - set(MODEL_LABELS))
+        if unknown:
+            raise BatchError(
+                f"free_text_anonymization.ner_redact_labels has unknown types {unknown}; "
+                f"use any of {list(MODEL_LABELS)}"
+            )
+        keep = tuple(block.get("keep_rule_labels") or ())
+        unknown_rule_labels = sorted(set(keep) - set(DISPLAY_NAMES))
+        if unknown_rule_labels:
+            raise BatchError(
+                f"free_text_anonymization.keep_rule_labels has unknown labels {unknown_rule_labels}; "
+                f"use any of {sorted(DISPLAY_NAMES)}"
+            )
         batch_size = block.get("ner_batch_size")
         return cls(
             minimum_confidence=float(block.get("minimum_confidence", 0.0)),
             normalize_source_text=bool(block.get("normalize_source_text", True)),
             ner_batch_size=None if batch_size is None else int(batch_size),
             ner_allow_terms=list(block.get("ner_allow_terms") or []),
+            ner_redact_labels=MODEL_LABELS if redact_labels is None else tuple(redact_labels),
+            keep_rule_labels=keep,
             scan_options=ScanOptions.from_settings(block),
         )
 

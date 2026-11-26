@@ -6,7 +6,7 @@
   read     find + validate the dataset config, read the input table
   run      every cell of the configured columns -> pipeline.anonymize()
   write    put each Result back into its cell; write the staged CSV for SKALD,
-           the audit JSON and, in debug runs, the debug reports
+           the audit JSON
 """
 
 from __future__ import annotations
@@ -217,3 +217,4 @@ def write_csv_atomically(df: pd.DataFrame, path: Path) -> None:
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
+

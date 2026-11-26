@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Anonymize the free-text columns of a dataset table (the Docker ENTRYPOINT).
+"""Anonymize the free text of a dataset for SKALD (the Docker ENTRYPOINT).
 
     python app/batch_pipeline.py --config <config.json or directory> [--root <dir>]
 
-Reads the dataset named in the config, redacts personal data in the configured
-columns, and writes the staged CSV for SKALD plus an audit JSON. The work is
-done by anonymizer/jobs/table.py; see anonymizer/__init__.py for the whole flow.
+Two modes, chosen by the config:
+  table (default)  redacts the configured columns of a CSV / Excel / JSON table and
+                   writes the staged CSV plus an audit JSON   (anonymizer/jobs/table.py)
+  FHIR             when the config has fhir_bundle (true or an enabled object):
+                   redacts the free-text paths of FHIR Bundles and writes each bundle
+                   back as JSON under its own name, plus an audit JSON and an
+                   artifact manifest                          (anonymizer/jobs/fhir_bundle.py)
+See anonymizer/__init__.py for the whole flow.
 """
 
 import argparse
@@ -14,8 +19,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from anonymizer.config import BatchError  # noqa: E402
-from anonymizer.jobs.table import run  # noqa: E402
+from anonymizer.config import BatchError, load_config_file, resolve_config_file  # noqa: E402
+from anonymizer.jobs import fhir_bundle, table  # noqa: E402
+
+
+def run(config: str, root: str | None = None) -> dict:
+    """Run the job the config asks for: the FHIR job or the table job."""
+    config_file = resolve_config_file(Path(config).resolve())
+    job = fhir_bundle if fhir_bundle.is_fhir_config(load_config_file(config_file)) else table
+    return job.run(config, root)
 
 
 def main() -> int:

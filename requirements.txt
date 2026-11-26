@@ -1,9 +1,13 @@
 # ── NER models (anonymizer/ner) ────────────────────────────────────────────
 torch>=2.0.0                 # the Dockerfile installs the CPU-only wheel first
-transformers>=4.40.0
-huggingface-hub>=0.22.0
+# Pinned 2026-11-22 to the stack the Anon-Debug venv runs (the one the tests pass on).
+# transformers 5.20 ships a sentencepiece_model_pb2 generated with protobuf 7, which the
+# protobuf<6 pin below cannot load, so XLM-RoBERTa's tokenizer failed to cache.
+transformers==5.17.0
+tokenizers==0.23.2
+huggingface-hub==1.32.0
 accelerate>=0.26.0           # used by transformers when loading models
-sentencepiece                # tokenizers of IndicNER and XLM-RoBERTa
+sentencepiece==0.2.2         # tokenizers of IndicNER and XLM-RoBERTa
 protobuf<6.0.0,>=3.20.2      # needed by the slow (sentencepiece) tokenizers
 
 # ── NER false-positive filters (anonymizer/ner/filters.py) ─────────────────

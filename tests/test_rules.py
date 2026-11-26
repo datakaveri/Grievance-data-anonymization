@@ -68,6 +68,15 @@ class GenericRules(RuleTest):
         self.assertIgnores("PERSON", ["Nareshpur village"], options)
         self.assertIgnores("PERSON", ["sh Naresh CA"])  # no deny list configured
 
+    def test_official_post_terms(self):
+        options = ScanOptions(official_post_terms=("ACP City", "ACP City I Sonipat", "DCP/North", "SDO(PR) Hisar-2"))
+        self.assertCatches("ORGANIZATION", [
+            ("forwarded to ACP City I Sonipat today", "ACP City I Sonipat"),  # longest term wins
+            ("report of dcp/north", "dcp/north"), ("SDO(PR)  Hisar-2 ne kaha", "SDO(PR)  Hisar-2"),
+        ], options)
+        self.assertIgnores("ORGANIZATION", ["ACP Cityline mall", "DCP/Northern range"], options)
+        self.assertIgnores("ORGANIZATION", ["forwarded to ACP City I Sonipat"])  # no list configured
+
 
 class IndiaRules(RuleTest):
     def test_identity_documents(self):
@@ -99,7 +108,12 @@ class IndiaRules(RuleTest):
             ("vide account no. 6000012340. After", "6000012340"),
             ("A/C No. 200012300 उपभोगता", "200012300"),
             ("खाता संख्या 123456789", "123456789"),
+            ("अपना खाता न: 1095043000 का", "1095043000"), ("ऋण खाता सं० 7640NDO00266557 सर्व", "7640NDO00266557"),
         ])
+        self.assertIgnores("Bank_Account", ["खाता खोला गया 2025 में"])
+        self.assertCatches("Ration_Card", [("राशन कार्ड SBPL ( 066000000011) भी", "066000000011"),
+                                           ("राशन कार्ड (क्रमांक: 066000000022) में", "066000000022"),
+                                           ("Ration Card No. 1234567890", "1234567890")])
         self.assertCatches("IFSC_Code", [("IFSC SBIN0001234", "SBIN0001234")])
         self.assertCatches("UPI_ID", [("UPI ramesh@okaxis", "ramesh@okaxis"), ("9876543210@ybl", "9876543210@ybl")])
         self.assertIgnores("UPI_ID", ["mail a.b@gmail.com"])
@@ -119,7 +133,9 @@ class IndiaRules(RuleTest):
             ("98765 - 43210", "98765 - 43210"),
             ("मोबाइल ९८७६५४३२१० पर", "9876543210"),  # Devanagari digits
         ])
-        self.assertIgnores("Phone_Number", ["Section 91 1000 2000 300"])
+        self.assertCatches("Phone_Number", [("f/o Hari lal (7000012345)", "7000012345"),          # bracket before
+                                            ("पुत्र महेन्द्र (मो0 नं0-912345678) 2-", "912345678")])  # labelled, 9 digits
+        self.assertIgnores("Phone_Number", ["Section 91 1000 2000 300", "graph 12345678 shows", "मोहन 12345678"])
 
     def test_landlines(self):
         self.assertCatches("Phone_Number", [
@@ -185,6 +201,34 @@ class HaryanaRules(RuleTest):
             ("ppp id 6abc1234 me", "6abc1234"),
         ])
         self.assertIgnores("PPP_ID", ["This ppp id belongs to Yamunanagar District", "sent for PPP detail verification"])
+
+    def test_complaint_number(self):
+        self.assertCatches("Complaint_ID", [
+            ("duplicate of CMOFF/J/2026/001234 dated", "CMOFF/J/2026/001234"),
+            ("जन संवाद CMOFF/J/2025 /000111 दिनांक", "CMOFF/J/2025 /000111"),  # space before "/"
+            ("same as cmoff/j/000111", "cmoff/j/000111"),
+            ("complaint number CMOFF/N/2026/000222 under", "CMOFF/N/2026/000222"),     # other series
+        ])
+
+    def test_names_next_to_triggers(self):
+        # Review of the 2026-11-02 output: names the models missed (see haryana.py, section 5).
+        self.assertCatches("PERSON", [
+            ("Harpal Dev Singh S/o Jagat Singh Ke House", "Jagat Singh"),                  # review case
+            ("Amarjeet Singh S/o Karam Singh Ke House", "Karam Singh"),                     # review case
+            ("Ke Aage se Balwant S/o Daljit Singh", "Balwant"),                            # review case
+            ("Firni To Mohinder Foji Ke House Ke Aage", "Mohinder Foji"),                   # review case
+            ("Ke House To Rampal House Tak", "Rampal"),                               # review case
+            ("Case of Ex SI Kartar No. 12/HAP.", "Kartar"),                                   # review case
+            ("मेन रोड से लेकर ex-sarpanch हरिराम के मकान तक", "हरिराम"),                         # review case
+            ("ग्राम पंचायत लालपुर के सरपंच कुलदीप द्वारा", "कुलदीप"),
+            ("Street h/o Kartar to h/o Ashok Kumar", "Ashok Kumar"),
+            ("S/o Late Sh. Ram Lal r/o Karnal", "Ram Lal"),                                 # titles skipped, r/o stops
+            ("रमेश पुत्र सुरेश निवासी करनाल", "सुरेश"),
+            ("नागरिक नेH.C. सुरेश कुमार न. 101 /पलवल", "सुरेश कुमार"),                           # dotted post
+            ("A.S.I. Ramesh Kumar posted", "Ramesh Kumar"),
+        ])
+        self.assertIgnores("PERSON", ["Main Road Ke House", "धर्मपाल पूर्व सरपंच के घर तक", "the BDPO office",
+                                      "Sector 7 House No. 12"])
 
     def test_haryana_record_words(self):
         self.assertEqual(found("Restoration of DSS No. 134, Sector 25", "Reference_Number"), ["134"])

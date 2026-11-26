@@ -1,0 +1,28 @@
+{
+  "data_type": "clinical",
+  "clinical": {
+    "fhir_bundle": {
+      "enabled": true,
+      "input_path": "data",
+      "default_action": "suppress",
+      "free_text": [
+        "Condition.note[].text",
+        "DiagnosticReport.conclusion",
+        "Composition.section[].text.div"
+      ]
+    },
+    "free_text_anonymization": {
+      "enabled": true,
+      "paths": [
+        "Condition.note[].text",
+        "DiagnosticReport.conclusion",
+        "Composition.section[].text.div"
+      ],
+      "context_pii": true,
+      "minimum_confidence": 0.75,
+      "on_failure": "fail",
+      "audit_output_path": "output/free_text_audit.json",
+      "artifact_manifest_path": "output/free_text_artifacts.json"
+    }
+  }
+}

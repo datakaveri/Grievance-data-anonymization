@@ -92,6 +92,7 @@ class SpanMerging(unittest.TestCase):
         )
         self.assertEqual([(e.category, e.text, e.score) for e in result], [("PERSON", "sh Mahesh", 0.9)])
         self.assertEqual(result[0].models, sorted([INDIC, XLM]))
+        self.assertEqual(result[0].category_scores, {"ORGANIZATION": 0.457, "PERSON": 0.9})
 
 
 class FalsePositiveFilters(unittest.TestCase):
@@ -139,12 +140,14 @@ def redact(text, cutoff, column, salts, model_hits):
 
 class Redaction(unittest.TestCase):
     def test_policies(self):
-        salts = {"c": "salt"}
+        salts = {"c": "ab" * 32}
         self.assertEqual(replacement_for("Aadhaar", "2345 6789 0124", "c", salts), ("XXXX XXXX 0124", "partial_mask"))
         self.assertEqual(replacement_for("PAN", "ABCDE1234F", "c", salts), ("ABCDE****F", "partial_mask"))
         self.assertEqual(replacement_for("Phone_Number", "98765 43210", "c", salts), ("*", "suppress"))
         self.assertEqual(replacement_for("Email", "ramesh@gmail.com", "c", salts)[0], "ra****@gmail.com")
         self.assertEqual(replacement_for("Date", "12.12.2025", "c", salts), ("XX-XX-2025", "date_generalization"))
+        for short_year in ("25.03.26", "7-5-16", "15.3.24"):
+            self.assertEqual(replacement_for("Date", short_year, "c", salts), ("XX-XX", "date_generalization"))
         self.assertEqual(replacement_for("Pincode", "132001", "c", salts), ("132XXX", "partial_mask"))
         self.assertEqual(replacement_for("Age", "45 years", "c", salts), ("45 years", "retained"))
         hashed, technique = replacement_for("PPP_ID", "6ABC1234", "c", salts)
@@ -152,6 +155,48 @@ class Redaction(unittest.TestCase):
         self.assertEqual(hashed, replacement_for("PPP_ID", "6ABC1234", "c", salts)[0])  # same salt, same hash
         # Exact labels: "Company_ID" contains "PAN" but must not get the PAN mask.
         self.assertEqual(replacement_for("Company_ID", "ABCDE12345", "c", salts)[1], "salted_hash")
+
+    def test_fixed_salt_and_complaint_number_form(self):
+        import hashlib, hmac, os
+        salt = "ab" * 32
+        with mock.patch.dict(os.environ, {"ANON_HASH_SALT": salt}):
+            spaced = replacement_for("Complaint_ID", "cmoff/j/2025 /000111", "remarks", {})[0]
+            other_column = replacement_for("Complaint_ID", "CMOFF/J/2025/000111", "subject", {})[0]
+        # SKALD hashing_with_salt: HMAC-SHA256 keyed by the salt bytes — same salt, same hash in every column
+        self.assertEqual(spaced, hmac.new(bytes.fromhex(salt), b"CMOFF/J/2025/000111", hashlib.sha256).hexdigest())
+        self.assertEqual(spaced, other_column)
+
+    def test_matches_skald_test_vector(self):
+        import os
+        # SKALD crypto.rs keyed_hash_is_hmac_sha256_under_the_decoded_salt
+        with mock.patch.dict(os.environ, {"ANON_HASH_SALT": bytes(range(32)).hex()}):
+            self.assertEqual(replacement_for("Reference_Number", " BOCW/UP/1 ", "c", {})[0],
+                             "5b4bed85ff61c96ad4d36d61eb290807fe8414d4f3e97abec032405af7d20d25")
+
+    def test_salts_file_uses_skald_column_salts(self):
+        import hashlib, hmac, json, os, tempfile
+        salts = {"regno": "01" * 32, "pppid": "02" * 32, "mobile": "03" * 32, "free_text": "04" * 32}
+        def token(name, value):
+            return hmac.new(bytes.fromhex(salts[name]), value.encode(), hashlib.sha256).hexdigest()
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "tabular_hash_salts.json")
+            Path(path).write_text(json.dumps(salts))
+            with mock.patch.dict(os.environ, {"ANON_HASH_SALTS_FILE": path, "ANON_HASH_SALT": "ff" * 32}):
+                self.assertEqual(replacement_for("Complaint_ID", "cmoff/j/2025 /000111", "remarks", {})[0],
+                                 token("regno", "CMOFF/J/2025/000111"))
+                self.assertEqual(replacement_for("PPP_ID", "6ABC1234", "remarks", {})[0], token("pppid", "6ABC1234"))
+                self.assertEqual(replacement_for("Voter_ID", "ABC1234567", "remarks", {})[0], token("free_text", "ABC1234567"))
+            nested = os.path.join(d, "nested_json_salt.json")
+            Path(nested).write_text(json.dumps({"hash_salt": "05" * 32}))
+            with mock.patch.dict(os.environ, {"ANON_HASH_SALTS_FILE": nested}):
+                self.assertEqual(replacement_for("Complaint_ID", "X/1", "c", {})[0],
+                                 hmac.new(bytes.fromhex("05" * 32), b"X/1", hashlib.sha256).hexdigest())
+            for n, bad in enumerate(({"regno": "01" * 32}, {"free_text": "salt"})):
+                fresh = os.path.join(d, f"bad{n}.json")
+                Path(fresh).write_text(json.dumps(bad))
+                with mock.patch.dict(os.environ, {"ANON_HASH_SALTS_FILE": fresh}):
+                    with self.assertRaises(ValueError):
+                        replacement_for("PPP_ID", "6ABC1234", "c", {})
 
     def test_every_occurrence_is_redacted(self):
         out, audit = redact("Call 9876543210 or 9876543210 again", 0.75, "c", {}, [])
@@ -172,7 +217,7 @@ class Redaction(unittest.TestCase):
         start = text.index("CMOFF")
         ner = [{"start": start, "end": start + 5, "label": "ORGANIZATION", "source": "Hybrid NER",
                 "confidence": 0.95, "value": "CMOFF"}]
-        out, audit = redact(text, 0.75, "c", {"c": "salt"}, ner)
+        out, audit = redact(text, 0.75, "c", {"c": "ab" * 32}, ner)
         self.assertRegex(out, r"^Already Exists as [0-9a-f]{64} dated$")
         self.assertEqual({a["technique"] for a in audit}, {"salted_hash"})
 
@@ -218,8 +263,67 @@ class Pipeline(unittest.TestCase):
         self.assertTrue(a.endswith(" of *") and b.endswith(" of *"))
         self.assertNotEqual(a, b)  # same value, different column salt
 
+    def test_only_configured_entity_types_are_redacted(self):
+        def hit(label, value, conf, categories):
+            return {"start": 0, "end": len(value), "label": label, "source": "Hybrid NER",
+                    "confidence": conf, "value": value, "categories": categories}
+        place = hit("LOCATION", "Model Town", 0.95, {"LOCATION": 0.95})
+        name_in_place = hit("LOCATION", "Ramesh Kumar Nagar", 0.97, {"LOCATION": 0.97, "PERSON": 0.81})
+        name = hit("PERSON", "Ramesh", 0.9, {"PERSON": 0.9})
+        kept = pipeline.model_hits_to_redact([place, name_in_place, name], ("PERSON",))
+        self.assertEqual([(h["value"], h["label"], h["confidence"]) for h in kept],
+                         [("Ramesh Kumar Nagar", "PERSON", 0.81), ("Ramesh", "PERSON", 0.9)])
+        everything = pipeline.model_hits_to_redact([place, name_in_place, name], ("PERSON", "LOCATION", "ORGANIZATION"))
+        self.assertEqual(everything, [place, name_in_place, name])
+
+    def test_places_kept_end_to_end(self):
+        text = "Ramesh of Model Town"
+        hits = {text: [
+            {"start": 0, "end": 6, "label": "PERSON", "source": "Hybrid NER", "confidence": 0.9,
+             "value": "Ramesh", "categories": {"PERSON": 0.9}},
+            {"start": 10, "end": 20, "label": "LOCATION", "source": "Hybrid NER", "confidence": 0.95,
+             "value": "Model Town", "categories": {"LOCATION": 0.95}},
+        ]}
+        stub = lambda texts, *args, **kwargs: {t: hits.get(t, []) for t in texts}  # noqa: E731
+        with mock.patch.object(pipeline, "build_ner_index", side_effect=stub):
+            persons_only = pipeline.anonymize([("a", text)], DetectionSettings(ner_redact_labels=("PERSON",)))
+            default = pipeline.anonymize([("a", text)], DetectionSettings())
+        self.assertEqual(persons_only[("a", text)].text, "* of Model Town")
+        self.assertEqual(default[("a", text)].text, "* of *")
+
+    def test_official_posts_redacted_when_organisations_are_kept(self):
+        from anonymizer.rules import ScanOptions
+        settings = DetectionSettings(ner_redact_labels=("PERSON",),
+                                     scan_options=ScanOptions(official_post_terms=("ACP City Sonipat",)))
+        with mock.patch.object(pipeline, "build_ner_index", side_effect=lambda texts, *a, **k: {t: [] for t in texts}):
+            results = pipeline.anonymize([("a", "Sent to ACP City Sonipat and PWD")], settings)
+        result = results[("a", "Sent to ACP City Sonipat and PWD")]
+        self.assertEqual(result.text, "Sent to * and PWD")
+        self.assertEqual([(a["label"], a["source"]) for a in result.audit], [("ORGANIZATION", "Official post list")])
+
+    def test_kept_rule_labels_stay_in_text(self):
+        text = "Khasra No. 45/9, duplicate of CMOFF/J/2026/001234"
+        stub = lambda texts, *args, **kwargs: {t: [] for t in texts}  # noqa: E731
+        settings = DetectionSettings(keep_rule_labels=("Reference_Number", "ID_Number"))
+        with mock.patch.object(pipeline, "build_ner_index", side_effect=stub):
+            out = pipeline.anonymize([("a", text)], settings)[("a", text)]
+        self.assertRegex(out.text, r"^Khasra No\. 45/9, duplicate of [0-9a-f]{64}$")
+        self.assertEqual({a["label"] for a in out.audit}, {"Complaint_ID"})
+
+    def test_allow_terms_clear_context_rule_guesses_only(self):
+        text = "hamare ke ghar ACP Sonipat"
+        guess = {"start": 0, "end": 6, "label": "PERSON", "source": "Context rule", "confidence": 1.0, "value": "hamare"}
+        post = {"start": 15, "end": 26, "label": "ORGANIZATION", "source": "Official post list", "confidence": 1.0,
+                "value": "ACP Sonipat"}
+        stub = lambda texts, *args, **kwargs: {t: [] for t in texts}  # noqa: E731
+        with mock.patch.object(pipeline, "build_ner_index", side_effect=stub), \
+                mock.patch.object(pipeline, "scan_cell", return_value=[guess, post]):
+            kept = pipeline.anonymize([("a", text)], DetectionSettings(ner_allow_terms=["Hamare", "ACP Sonipat"]))
+            default = pipeline.anonymize([("a", text)], DetectionSettings())
+        self.assertEqual(kept[("a", text)].text, "hamare ke ghar *")
+        self.assertEqual(default[("a", text)].text, "* ke ghar *")
+
     def test_failure_is_reported_not_raised(self):
-        # The error carries the exception class only: its message can quote the text.
         with mock.patch.object(pipeline, "scan_cell", side_effect=ValueError("boom")):
             results, _ = self.run_pipeline([("a", "x&amp;y")])
         self.assertEqual((results[("a", "x&amp;y")].error, results[("a", "x&amp;y")].text), ("ValueError", "x&y"))
@@ -240,6 +344,8 @@ class Config(unittest.TestCase):
             ({"columns": ["remarks"], "staged_input_path": "x.json"}, "must end with '.csv'"),
             ({"columns": ["remarks"], "staged_input_path": "x.csv", "ner_allow_terms": "ATR"}, "list of strings"),
             ({"columns": ["remarks"], "staged_input_path": "x.csv", "on_failure": "skip"}, "on_failure"),
+            ({"columns": ["remarks"], "staged_input_path": "x.csv", "ner_redact_labels": ["NAME"]}, "unknown types"),
+            ({"columns": ["remarks"], "staged_input_path": "x.csv", "keep_rule_labels": ["Ref"]}, "unknown labels"),
         ]
         for block, message in cases:
             with self.subTest(message=message):

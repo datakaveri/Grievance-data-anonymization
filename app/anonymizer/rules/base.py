@@ -78,6 +78,8 @@ class ScanOptions:
     strong_reference_keywords  Labels always followed by their number ("FIR 140").
                                None = the built-in list.
     deny_terms                 Names that must always be redacted as PERSON.
+    official_post_terms        Official posts with their place/office ("ACP City
+                               Sonipat"), always redacted as ORGANIZATION.
 
     Built from the `free_text_anonymization` block of a dataset config with
     from_settings(); the defaults equal a config that sets none of these keys.
@@ -86,10 +88,11 @@ class ScanOptions:
     reference_keywords: Optional[Tuple[str, ...]] = None
     strong_reference_keywords: Optional[Tuple[str, ...]] = None
     deny_terms: Tuple[str, ...] = field(default_factory=tuple)
+    official_post_terms: Tuple[str, ...] = field(default_factory=tuple)
 
     @classmethod
     def from_settings(cls, settings: dict) -> "ScanOptions":
-        """Read the three keys from a free_text_anonymization block (already validated)."""
+        """Read these keys from a free_text_anonymization block (already validated)."""
 
         def as_tuple(value: Optional[Sequence[str]]) -> Optional[Tuple[str, ...]]:
             return None if value is None else tuple(value)
@@ -98,4 +101,5 @@ class ScanOptions:
             reference_keywords=as_tuple(settings.get("reference_keywords")),
             strong_reference_keywords=as_tuple(settings.get("strong_reference_keywords")),
             deny_terms=tuple(settings.get("ner_deny_terms") or ()),
+            official_post_terms=tuple(settings.get("official_post_terms") or ()),
         )

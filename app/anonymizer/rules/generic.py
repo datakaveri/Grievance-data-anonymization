@@ -124,7 +124,8 @@ AGE = RegexRule(
 )
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Deny list — names from the dataset config that must always be hidden
+# Term lists from the dataset config that must always be hidden:
+# ner_deny_terms (names, as PERSON) and official_post_terms (as ORGANIZATION)
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -132,28 +133,36 @@ AGE = RegexRule(
 def _deny_term_pattern(terms: Tuple[str, ...]) -> Optional["re.Pattern[str]"]:
     """One regex for all `terms`: any case, any run of spaces between words.
 
-    "SURAJ PAL" therefore also matches "suraj  pal". None when the list is empty.
+    "SURAJ PAL" therefore also matches "suraj  pal". Longer terms are tried
+    first, so "ACP City I Sonipat" is not cut short by the term "ACP City".
+    None when the list is empty.
     """
-    parts = [r"\s+".join(re.escape(word) for word in term.split()) for term in terms if term.strip()]
+    ordered = sorted({term.strip() for term in terms if term.strip()}, key=len, reverse=True)
+    parts = [r"\s+".join(re.escape(word) for word in term.split()) for term in ordered]
     return re.compile("|".join(parts), re.I) if parts else None
 
 
 class DenyListRule:
-    """Always tag the configured names (`ner_deny_terms`) as PERSON.
+    """Always tag the configured terms with `label` (default PERSON).
 
-    For names a reviewer confirmed the models miss (issues #26, #43, #44, #51,
-    #52: some scored below the confidence cutoff, some were not found at all).
-    The names live in the dataset config next to the data, never in code, so
+    ner_deny_terms: names a reviewer confirmed the models miss (issues #26,
+    #43, #44, #51, #52: some scored below the confidence cutoff, some were not
+    found at all).
+    official_post_terms: an official's post with its place or office ("ACP
+    City Sonipat", "SDO(PR) Hisar-2"), which points to one person. Tagged
+    ORGANIZATION; they stay redacted when a config keeps model-found
+    organisations and places (ner_redact_labels: ["PERSON"]).
+
+    The terms live in the dataset config next to the data, never in code, so
     real people's names stay out of the code; examples here are made up.
 
     Whole words only, judged with is_word_char so Hindi vowel signs count as part
     of a word: "Naresh" is not matched inside "Nareshpur".
     """
 
-    label = "PERSON"
-    source = "Deny list"
-
-    def __init__(self, terms: Tuple[str, ...]):
+    def __init__(self, terms: Tuple[str, ...], label: str = "PERSON", source: str = "Deny list"):
+        self.label = label
+        self.source = source
         self.pattern = _deny_term_pattern(tuple(terms))
 
     def find(self, line: str) -> Iterator[Tuple[int, int]]:

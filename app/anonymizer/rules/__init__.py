@@ -5,8 +5,9 @@
   rules/india.py    Aadhaar, PAN, DL, vehicle, voter ID, passport, bank, IFSC, UPI,
                     GSTIN, ABHA, phones (+91), month-name/Hindi dates, reference
                     numbers, the catch-all ID rule, PIN codes; Hindi word lists
-  rules/haryana.py  Parivar Pehchan Patra family ID, Haryana record words,
-                    hardcoded NER exemptions from the Haryana grievance export
+  rules/haryana.py  Parivar Pehchan Patra family ID, complaint number, Haryana
+                    record words, hardcoded NER exemptions, and the review's
+                    specific fixes (names next to S/o, posts, "Ke House")
 
 build_rules(options) returns the ordered list the scanner applies to each line.
 """
@@ -31,7 +32,7 @@ DEFAULT_STRONG_REFERENCE_KEYWORDS = india.STRONG_REFERENCE_KEYWORDS + haryana.ST
 #    Aadhaar is masked "XXXX XXXX 0124", not hashed as ID_Number, and an
 #    account number keeps its last 4 digits instead of becoming a phone "*".
 #  * The NER report lists hits in this order.
-# The two configurable rules (deny list, reference numbers) are inserted by
+# The configurable rules (deny list, official posts, reference numbers) are inserted by
 # build_rules() between _BEFORE_CONFIGURABLE and _AFTER_CONFIGURABLE.
 _BEFORE_CONFIGURABLE: List[Rule] = [
     generic.EMAIL,
@@ -43,13 +44,16 @@ _BEFORE_CONFIGURABLE: List[Rule] = [
     india.PASSPORT,
     generic.USER_ID,
     haryana.PPP_ID,
+    haryana.COMPLAINT_ID,
     generic.PATIENT_ID,
     india.BANK_ACCOUNT,
     india.AADHAAR_LABELLED,
     india.AADHAAR,
+    india.RATION_CARD,
     india.IFSC_CODE,
     generic.IP_ADDRESS,
     india.MOBILE,
+    india.PHONE_LABELLED,
     india.LANDLINE,
     generic.NUMERIC_DATE,
     generic.SHORT_YEAR_DATE,
@@ -58,6 +62,7 @@ _BEFORE_CONFIGURABLE: List[Rule] = [
     india.GSTIN,
     india.ABHA,
     india.UPI_ID,
+    *haryana.NAME_CONTEXT_RULES,
 ]
 # Broad rules last, so every specific rule above has already claimed its span.
 _AFTER_CONFIGURABLE: List[Rule] = [
@@ -72,13 +77,17 @@ _AFTER_CONFIGURABLE: List[Rule] = [
 def build_rules(options: ScanOptions = ScanOptions()) -> List[Rule]:
     """All rules for one dataset, in scanning order.
 
-    The deny-list rule is added only when the config names terms; the
-    reference-number rule always runs, with the config's label lists or the
-    defaults above. Cached per options, so a job builds its rules once.
+    The deny-list and official-post rules are added only when the config names
+    terms; the reference-number rule always runs, with the config's label lists
+    or the defaults above. Cached per options, so a job builds its rules once.
     """
     configurable: List[Rule] = []
     if options.deny_terms:
         configurable.append(generic.DenyListRule(options.deny_terms))
+    if options.official_post_terms:
+        configurable.append(
+            generic.DenyListRule(options.official_post_terms, label="ORGANIZATION", source="Official post list")
+        )
     configurable.append(
         india.ReferenceNumberRule(
             DEFAULT_REFERENCE_KEYWORDS if options.reference_keywords is None else options.reference_keywords,

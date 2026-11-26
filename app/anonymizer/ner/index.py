@@ -71,7 +71,8 @@ def build_ner_index(
 ) -> Dict[str, List[Dict[str, Any]]]:
     """Run hybrid NER once over every distinct line of `texts`; map results onto each text.
 
-    Returns {text: [{start, end, label, source, confidence, value(, models)}]}
+    Returns {text: [{start, end, label, source, confidence, value, categories(, models)}]};
+    `categories` is the entity's best score per merged category (NerEntity.category_scores).
     with zero-based, cell-relative offsets — the same shape scanner.scan_cell()
     returns, so the redaction step can merge both.
 
@@ -128,6 +129,7 @@ def build_ner_index(
                         "source": "Hybrid NER",
                         "confidence": entity.score,
                         "value": entity.text,
+                        "categories": entity.category_scores,
                     }
                     if per_line_spans:
                         hit["models"] = _models_for_span(entity.start_char - 1, entity.end_char, per_line_spans[line_id])
