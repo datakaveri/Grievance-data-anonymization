@@ -114,6 +114,9 @@ python app/model_setup.py          # caches both models
 # Anonymize a table (see "Table job" for the config)
 python app/batch_pipeline.py --config config/config.json
 
+# FHIR Bundles: same entrypoint, config with fhir_bundle (see "FHIR job")
+python app/batch_pipeline.py --config config/fhir/config.json
+
 # Remarks fields of nested JSON records
 python app/json_remarks.py data/ --out output/json_remarks \
     --config config/grievance/jan_samvaad_reminders.json
@@ -227,6 +230,103 @@ detections. The gain grows with the data: on the full 181,430-row export, 544,19
 cells reduce to 172,804 distinct lines (3.15×). Inference is the floor — about 43 ms
 per distinct line per model at 2 threads — and line-level inference parallelises
 almost perfectly, so more vCPUs convert directly into wall time.
+
+---
+
+## FHIR job (`app/batch_pipeline.py` → `anonymizer/jobs/fhir_bundle.py`)
+
+Same entrypoint and NER pipeline as the table job; chosen when the config asks for
+SKALD's `fhir_bundle` flow (`"fhir_bundle": true`, or an `fhir_bundle` object without
+`"enabled": false`, in the dataset object or at the top level). SKALD releases the
+paths of its `free_text` bucket unchanged, trusting they were cleaned upstream: this
+job is that upstream step. It never writes CSV and never flattens a bundle.
+
+```json
+{
+  "data_type": "clinical",
+  "clinical": {
+    "fhir_bundle": { "enabled": true, "input_path": "data", "...": "SKALD's own keys" },
+    "free_text_anonymization": {
+      "enabled": true,
+      "paths": ["Condition.note[].text", "DiagnosticReport.conclusion", "Composition.section[].text.div"],
+      "minimum_confidence": 0.75
+    }
+  }
+}
+```
+
+| Config key (`free_text_anonymization`) | Default | Description |
+| :--- | :---: | :--- |
+| `enabled` | — | Must be `true`. |
+| `paths` | SKALD's `fhir_bundle.free_text` | FHIR path patterns whose string leaves are cleaned — the same patterns as SKALD's free_text bucket. A path starts at the resourceType and restarts at every nested resource (`Bundle.entry[].resource`, `contained[]`); `[]` marks an array (optional when matching); `*` is one field, `**` any depth (`**.text.div`); case-insensitive. Leaves not matched are never touched. |
+| `context_pii` | `true` | Also redact the bundle's own personal data where its free text repeats it (below). |
+| `audit_output_path` | `output/free_text_audit.json` | One record per changed leaf. |
+| `artifact_manifest_path` | `output/free_text_artifacts.json` | Which cleaned file replaces which input — read by the enclave. |
+| `staged_output_dir` | `output` | Where the cleaned bundles go, under their input file names. |
+| `on_failure` | `"fail"` | `"fail"` aborts on a leaf error; `"continue"` suppresses that leaf (`"*"`, or the placeholder div) and records it. |
+| detection keys | as the table job | `minimum_confidence`, `ner_redact_labels`, `ner_allow_terms`, `ner_deny_terms`, `official_post_terms`, `keep_rule_labels`, `reference_keywords`, `normalize_source_text`, `debug` … |
+
+`columns` and `staged_input_path` are not used in FHIR mode. Input: SKALD's
+`fhir_bundle.input_path` (a bundle or a directory of them), else `source_input_path`,
+else every `.json` in `data/` (not recursive; `fhir_bundle_salts.json` skipped). A
+JSON file that is not a Bundle is copied through unchanged, as SKALD skips it.
+
+**Output.** `output/<input file name>` for every input bundle, changed or not: the
+input with only the changed string literals rewritten, so every other byte —
+indentation, `\u` escapes, decimals such as `1.50` — is identical; the job re-parses
+the result and fails if anything beyond the cleaned leaves differs. The manifest:
+
+```json
+{"version": 1, "mode": "fhir_bundle",
+ "staged": [{"output": "output/b.json", "replaces": "data/b.json", "sha256": "…", "changed": true}],
+ "audit": "output/free_text_audit.json"}
+```
+
+The enclave (P3DX-SE-manager `_swap_fhir_bundles_into_data`) copies each `output`
+over its `replaces` after checking the sha256 — data/<bundle>.json is replaced in
+place, never data/<stem>.csv — and refuses to start SKALD if any other `.json` is left
+in `data/`.
+
+**Narratives** (`*.text.div`). Detection runs over the text nodes only, joined in
+document order (a newline where a block element separates them, nothing between
+inline ones, so `<b>Ram</b>esh` reads as "Ramesh"). Replacements are written back into
+the text nodes they cover; tags, attributes and the `xmlns` declaration are kept
+byte for byte. Comments are removed (released but never scanned). Attribute values
+(`title`, `alt`) are not scanned. HTML entities such as `&nbsp;` become numeric
+references. A div that is not well-formed XML, or would not be after rewriting, is
+replaced by `<div xmlns="http://www.w3.org/1999/xhtml"><p>[narrative withheld]</p></div>`.
+
+**Bundle context.** Personal data the bundle states in its structured fields is
+redacted wherever its own free text repeats it, even when the models miss it:
+`name` (whole name and each given/family part of 3+ letters that is not a title or a
+generic word), `identifier[].value`, `telecom` (phones by their last 10 digits, with or
+without +91/0 and separators; e-mails), `address` (text, each line, PIN) of Patient,
+RelatedPerson, Practitioner, Person and Patient.contact, and Organization name / alias.
+Matching is exact or normalised only (case, spacing, separators), whole words — never
+fuzzy. Identifiers typed as Aadhaar (by system/type) keep the Aadhaar mask; others are
+hashed as `Bundle_Identifier`.
+
+**Hashing.** As the table job (HMAC-SHA256, SKALD's `hashing_with_salt`). With
+`ANON_HASH_SALTS_FILE` pointing at SKALD's `fhir_bundle_salts.json` (or, when the
+variable is unset, that file found in `output/`), an identifier found through the
+bundle context hashes under the salt of the field it came from
+(`Patient.identifier[].value`; a key matches exactly or as a path pattern), so the
+token in the note equals SKALD's token for the field. Other hashed values use the
+file's `free_text` salt if present, else `ANON_HASH_SALT`, else one random salt per run.
+The job reads that file; it never creates or changes it.
+
+**Audit.** One record per changed leaf: bundle, `json_path`, `fhir_path`
+(`Condition.note[0].text`), matched pattern, resource type and id, action and the
+detections (label, source, technique, confidence, offsets into the value or, for a
+narrative, into its joined text). The detected text itself only with
+`debug.include_values` in a debug run, as for the table job.
+
+**Throughput.** A synthetic bundle with 100 free-text leaves (notes of 1–3
+sentences, 10 narrative divs) took 19.4 s inside the job, ~17 s of it the two models,
+and 25 s wall clock with interpreter start, on 4 vCPUs and 1.1 GB peak RSS. All
+bundles of a run share one model pass, so a run is bounded by its number of distinct
+lines (see the table job's Performance). The enclave's limit is `timeout_seconds` in
+the `free_text_anonymization` block of P3DX-SE-manager's `config.yml` (default 3600).
 
 ---
 

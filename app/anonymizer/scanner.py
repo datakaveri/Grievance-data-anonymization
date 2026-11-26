@@ -42,6 +42,7 @@ DISPLAY_NAMES: Dict[str, str] = {
     "UPI_ID": "UPI ID",
     "Complaint_ID": "Complaint Number",
     "Ration_Card": "Ration Card Number",
+    "Bundle_Identifier": "Identifier stated in the FHIR bundle",
 }
 
 

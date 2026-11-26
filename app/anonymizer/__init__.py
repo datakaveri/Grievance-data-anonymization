@@ -4,6 +4,7 @@ Three layers, read top-down:
 
   ENTRY SCRIPTS (app/*.py) — command line only
        batch_pipeline.py   -> jobs/table.py          (the Docker entrypoint)
+                           -> jobs/fhir_bundle.py    (same entrypoint, config with fhir_bundle)
        json_remarks.py     -> jobs/nested_json.py
        model_setup.py      download / cache the NER models
        ner_report.py       -> the separate `report` package (diagnostic tool)
@@ -11,6 +12,8 @@ Three layers, read top-down:
   JOBS (jobs/) — one per input shape: read input -> (column, text) pairs ->
   pipeline.anonymize() -> write each result back where it came from
        jobs/table.py         columns of a table -> staged CSV for SKALD + audit JSON
+       jobs/fhir_bundle.py   free-text paths of FHIR Bundles -> same bundles + audit +
+                             manifest for the enclave (fhir/: paths, XHTML, bundle context)
        jobs/nested_json.py   *remark* fields of nested JSON -> same JSON + report
        config.py             find / validate the dataset config:
                                DetectionSettings  (how to detect; every job)

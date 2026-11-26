@@ -28,8 +28,10 @@ REDACTED = "*"
 # the code: the repository is public, and with the salt a short value such as a
 # complaint number can be re-hashed and matched.
 #   ANON_HASH_SALTS_FILE  a SKALD key file: tabular_hash_salts.json (one salt per
-#                         column; see SALT_OF_LABEL) or nested_json_salt.json
-#                         ({"hash_salt": ...}, one salt for the dataset)
+#                         column; see SALT_OF_LABEL), nested_json_salt.json
+#                         ({"hash_salt": ...}, one salt for the dataset) or
+#                         fhir_bundle_salts.json ({"<FHIR path>": salt, ...}; see
+#                         ColumnSalts — recognised by that file name)
 #   ANON_HASH_SALT        one salt (64 hex characters) for every label and column
 SALTS_FILE_ENV = "ANON_HASH_SALTS_FILE"
 SALT_ENV = "ANON_HASH_SALT"
@@ -40,6 +42,33 @@ SALT_ENV = "ANON_HASH_SALT"
 SALT_OF_LABEL = {"Complaint_ID": "regno", "PPP_ID": "pppid", "Phone_Number": "mobile"}
 FREE_TEXT_SALT = "free_text"
 NESTED_SALT = "hash_salt"
+# SKALD's FHIR key file: one salt per hashed column, the column being a FHIR path.
+FHIR_SALTS_FILE_NAME = "fhir_bundle_salts.json"
+
+
+class ColumnSalts(dict):
+    """A salts file that maps columns (FHIR paths) to salts: SKALD's fhir_bundle_salts.json.
+
+    A value is hashed under the salt of the column it came from, so an
+    identifier quoted in a note gets the same token as the structured field
+    SKALD hashed ("Patient.identifier[].value"). A key matches the column
+    exactly (ignoring case) or as a SKALD path pattern ("**.identifier[].value").
+    A column the file does not name uses its "free_text" salt if it has one;
+    otherwise lookup() returns None and the caller falls back to
+    ANON_HASH_SALT or a per-run random salt (_hash_key).
+    """
+
+    def lookup(self, column: str) -> Optional[str]:
+        from .fhir.paths import pattern_matches  # local import: fhir/ is optional for the table job
+
+        folded = column.casefold()
+        for key, salt in self.items():
+            if key.casefold() == folded:
+                return salt
+        for key, salt in self.items():
+            if key != FREE_TEXT_SALT and pattern_matches(key, column):
+                return salt
+        return self.get(FREE_TEXT_SALT)
 
 
 def replacement_for(label: str, value: str, column: str, salts: Dict[str, str]) -> Tuple[str, str]:
@@ -93,7 +122,9 @@ def replacement_for(label: str, value: str, column: str, salts: Dict[str, str]) 
 
 def _hash_key(label: str, column: str, salts: Dict[str, str]) -> bytes:
     shared = check_salts_file()
-    if shared is None:
+    if isinstance(shared, ColumnSalts):
+        salt = shared.lookup(column) or os.environ.get(SALT_ENV, "").strip() or salts.setdefault(column, secrets.token_hex(32))
+    elif shared is None:
         salt = os.environ.get(SALT_ENV, "").strip() or salts.setdefault(column, secrets.token_hex(32))
     elif NESTED_SALT in shared:
         salt = shared[NESTED_SALT]
@@ -123,6 +154,12 @@ def _load_salts_file(path: str) -> Optional[Dict[str, str]]:
     except (OSError, ValueError) as exc:
         raise ValueError(f"{SALTS_FILE_ENV}: cannot read the salts file ({exc.__class__.__name__})") from None
     salts = {k: v for k, v in data.items() if isinstance(v, str)} if isinstance(data, dict) else {}
+    if os.path.basename(path) == FHIR_SALTS_FILE_NAME:
+        # One salt per FHIR path; none is required, any present must be well formed.
+        bad = [k for k, v in salts.items() if not re.fullmatch(r"[0-9a-fA-F]{64}", v)]
+        if bad or not isinstance(data, dict) or len(salts) != len(data):
+            raise ValueError(f"{SALTS_FILE_ENV}: {FHIR_SALTS_FILE_NAME} must map each FHIR path to 64 hex characters")
+        return ColumnSalts(salts)
     needed = {NESTED_SALT} if NESTED_SALT in salts else {FREE_TEXT_SALT}
     if not needed <= set(salts):
         raise ValueError(f"{SALTS_FILE_ENV}: the salts file has no {sorted(needed - set(salts))[0]!r} salt")
@@ -207,6 +244,7 @@ def redact_text(
     salts: Dict[str, str],
     minimum_confidence: float = 0.0,
     include_values: bool = False,
+    spans_out: Optional[List[Tuple[int, int, str]]] = None,
 ) -> Tuple[str, List[Dict[str, Any]]]:
     """Redact one cell. Returns (redacted text, audit entries in text order).
 
@@ -223,6 +261,12 @@ def redact_text(
     Each audit entry records label, source, language, technique, confidence and
     the replaced span; `models` when present; and, with include_values (debug
     only), the unredacted text — which is personal data.
+
+    A detection may carry "salt_column": its value is then hashed under that
+    column's salt instead of `column`'s (an identifier the FHIR job found in a
+    bundle's structured fields hashes as that field does). `spans_out`, when
+    given, receives (start, end, replacement) of every replaced span, in text
+    order, for callers that map the replacements back into markup (FHIR XHTML).
     """
     if not isinstance(text, str) or not text:
         return text, []
@@ -254,8 +298,12 @@ def redact_text(
         if winner is None:
             replacement, technique = REDACTED, "suppress"
         else:
-            replacement, technique = replacement_for(winner["label"], text[start:end], column, salts)
+            replacement, technique = replacement_for(
+                winner["label"], text[start:end], winner.get("salt_column", column), salts
+            )
         output = output[:start] + replacement + output[end:]
+        if spans_out is not None:
+            spans_out.insert(0, (start, end, replacement))
         for _, hit in span_hits:
             entry = {
                 "label": hit["label"],

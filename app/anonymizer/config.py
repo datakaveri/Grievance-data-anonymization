@@ -84,14 +84,22 @@ def resolve_config_file(config_arg: Path) -> Path:
     return candidates[0]
 
 
-def load_dataset_config(config_path: Path) -> Dict[str, Any]:
-    """Read the config file and return the dataset object named by `data_type`."""
+def load_config_file(config_path: Path) -> Dict[str, Any]:
+    """Read the whole config file (a JSON object)."""
     try:
         with config_path.open(encoding="utf-8") as fh:
             config = json.load(fh)
     except Exception as exc:
         raise BatchError(f"Could not read config {config_path}: {exc}") from exc
-    if not isinstance(config, dict) or not isinstance(config.get("data_type"), str):
+    if not isinstance(config, dict):
+        raise BatchError(f"Config {config_path} must be a JSON object")
+    return config
+
+
+def load_dataset_config(config_path: Path) -> Dict[str, Any]:
+    """Read the config file and return the dataset object named by `data_type`."""
+    config = load_config_file(config_path)
+    if not isinstance(config.get("data_type"), str):
         raise BatchError("Config must contain a string field: data_type")
     dataset = config.get(config["data_type"])
     if not isinstance(dataset, dict):

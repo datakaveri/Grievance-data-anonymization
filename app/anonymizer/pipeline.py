@@ -21,7 +21,7 @@ Values repeat a lot (the same complaint text in many rows), so each distinct
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from .cleanup import normalize_source_text
 from .config import DetectionSettings
@@ -42,12 +42,14 @@ class Result:
     text     the cleaned, redacted text — equal to `cleaned` when nothing was found
     audit    one entry per detection (see redaction.redact_text)
     error    set when processing this value raised; `text` is then only cleaned
+    spans    (start, end, replacement) of every replaced span of `cleaned`, in order
     """
 
     cleaned: str
     text: str
     audit: List[Dict[str, Any]] = field(default_factory=list)
     error: Optional[str] = None
+    spans: List[Tuple[int, int, str]] = field(default_factory=list)
 
 
 def anonymize(
@@ -56,6 +58,8 @@ def anonymize(
     include_values: bool = False,
     attribute: bool = False,
     profiler: Profiler = NULL_PROFILER,
+    extra_hits: Optional[Callable[[str, str], List[Dict[str, Any]]]] = None,
+    salt_column: Optional[Callable[[str], str]] = None,
 ) -> Dict[Tuple[str, str], Result]:
     """Run steps 1-4 over (column, text) pairs; return a Result per distinct pair.
 
@@ -64,6 +68,12 @@ def anonymize(
     for debug runs and reports only. attribute keeps per-model details on the
     model hits (debug reports). A value that raises gets a Result with `error`
     set; the caller decides whether that aborts the job.
+
+    Two hooks for jobs whose `column` is not a table column (jobs/fhir_bundle.py):
+    extra_hits(column, cleaned text) returns more rule-style detections for that
+    value (known personal data of the record it came from; never dropped by
+    keep_rule_labels), and salt_column(column) names the column whose hash salt
+    the value uses. Without them the behaviour is exactly as before.
     """
     # ── 1. cleanup, once per distinct text ────────────────────────────────
     with profiler.step("normalize source text"):
@@ -113,12 +123,16 @@ def anonymize(
                     if hit["label"] not in settings.keep_rule_labels
                     and not (hit["source"] == NameNextToTriggerRule.source and ner_term_key(hit["value"]) in allow_keys)
                 ]
+                if extra_hits is not None:
+                    rule_hits.extend(extra_hits(column, text))
                 model_hits = model_hits_to_redact(ner_index.get(text, []), settings.ner_redact_labels)
+                spans: List[Tuple[int, int, str]] = []
                 redacted, audit = redact_text(
-                    text, rule_hits, model_hits, column, salts,
+                    text, rule_hits, model_hits, column if salt_column is None else salt_column(column), salts,
                     minimum_confidence=settings.minimum_confidence, include_values=include_values,
+                    spans_out=spans,
                 )
-                results[(column, raw)] = Result(text, redacted, audit)
+                results[(column, raw)] = Result(text, redacted, audit, spans=spans)
             except Exception as exc:
                 results[(column, raw)] = Result(text, text, error=str(exc))
         # Counted per distinct value; the job's audit counts them per row.
