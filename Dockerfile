@@ -1,6 +1,10 @@
 # syntax=docker/dockerfile:1
-# Use official Python 3.10 slim image as base
-FROM python:3.10-slim
+# Use official Python 3.10 slim image as base.
+# Pinned to Debian 12 (bookworm), 2026-11-22: python:3.10-slim moved to Debian 13, whose
+# OpenSSL 3.5 sends a post-quantum key share in a much larger TLS ClientHello. From the
+# Anon-Debug build VM those handshakes to pypi.org time out (bookworm OpenSSL 3.0 is fine),
+# so pip could not install anything. Earlier skald-fta images were built on bookworm too.
+FROM python:3.10-slim-bookworm
 
 # Prevent Python from writing bytecode and enable unbuffered output.
 # CUDA_VISIBLE_DEVICES is pinned empty: a TEE has no GPU passthrough, and this
