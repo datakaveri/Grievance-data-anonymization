@@ -109,10 +109,15 @@ def azure_blob_download(blob_url: str, dest: Path) -> None:
     key or SAS token to carry. azure-* packages are imported here only, because
     most users of the library (Spark images, unit tests) never fetch.
     """
-    from azure.identity import DefaultAzureCredential  # type: ignore
     from azure.storage.blob import BlobClient  # type: ignore
 
-    client = BlobClient.from_blob_url(blob_url, credential=DefaultAzureCredential())
+    if "sig=" in blob_url.partition("?")[2]:
+        # A read-only SAS in the URL (a peer-pod VM has no managed identity). It authorises by itself.
+        client = BlobClient.from_blob_url(blob_url)
+    else:
+        from azure.identity import DefaultAzureCredential  # type: ignore
+
+        client = BlobClient.from_blob_url(blob_url, credential=DefaultAzureCredential())
     with open(dest, "wb") as fh:
         client.download_blob().readinto(fh)
 
@@ -139,16 +144,18 @@ def fetch_model(
             return verify_model_dir(root, expected_sha256)
         except NerError:
             shutil.rmtree(root, ignore_errors=True)  # damaged or tampered cache: start over
-    base = blob_ref.rstrip("/")
+    base, _, query = blob_ref.partition("?")  # the ref may end in a "?<SAS>" that every file URL must carry
+    base = base.rstrip("/")
+    suffix = f"?{query}" if query else ""
     Path(cache_dir).mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=".fetch-", dir=cache_dir))
     try:
-        download(f"{base}/{MANIFEST_NAME}", tmp / MANIFEST_NAME)
+        download(f"{base}/{MANIFEST_NAME}{suffix}", tmp / MANIFEST_NAME)
         files = _read_manifest(tmp, expected_sha256)
         for name in files:
             target = tmp / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            download(f"{base}/{name}", target)
+            download(f"{base}/{name}{suffix}", target)
         verify_model_dir(tmp, expected_sha256)
         os.replace(tmp, root)
     except BaseException:

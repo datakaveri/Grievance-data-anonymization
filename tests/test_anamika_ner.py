@@ -214,3 +214,16 @@ def test_real_models():
     anamika_ner.load(os.environ["ANAMIKA_NER_REAL_MODEL_DIR"], os.environ["ANAMIKA_NER_REAL_SHA256"])
     out = anamika_ner.spans(["Ramesh Kumar lives in Model Town, phone 9876543210."])
     assert any(s.label == "PERSON" for s in out[0])
+
+
+def test_fetch_keeps_the_sas_query_on_every_file_url(tmp_path):
+    d, pin = make_models(tmp_path / "pub")
+    seen = []
+
+    def download(url, dest):
+        seen.append(url)
+        rel = url.split("/models/", 1)[1].split("?", 1)[0]
+        dest.write_bytes((d / rel).read_bytes())
+
+    modelstore.fetch_model("https://acct.blob.core.windows.net/c/models/?sv=1&sig=abc", tmp_path / "cache", pin, download)
+    assert seen and all(u.endswith("?sv=1&sig=abc") and "/models/" in u and "/?" not in u for u in seen)
