@@ -80,6 +80,7 @@ def replacement_for(label: str, value: str, column: str, salts: Dict[str, str]) 
       Aadhaar                "XXXX XXXX 0124" (last 4 kept)            partial_mask
       PAN                    "ABCDE****F"                               partial_mask
       Phone_Number           "*"                                        suppress
+      Police_Number          "*"                                        suppress
       Email                  "ra****@gmail.com" (domain kept)           domain_preserving_mask
       Bank_Account           "******0000" (last 4 kept)                 partial_mask
       Credit_Card            "XXXX-XXXX-XXXX-1111"                      tokenization
@@ -223,6 +224,7 @@ POLICY_BY_LABEL: Dict[str, Callable[[str], Tuple[str, str]]] = {
     "Aadhaar": _mask_aadhaar,
     "PAN": _mask_pan,
     "Phone_Number": _suppress,
+    "Police_Number": _suppress,
     "Email": _mask_email,
     "Bank_Account": _mask_account,
     "Credit_Card": _tokenize_card,
