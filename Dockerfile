@@ -71,8 +71,10 @@ ENV HF_TOKEN=""
 # Image version, readable with `docker inspect` (2026-11-26). Releases until v1.3
 # carried none, so the only way to tell images apart was the registry digest.
 # 1.4.0 = the v1.3 engine, now built from git, plus the anamika_ner library.
+# 1.5.0 = 1.4.0 plus US-format phone numbers, police belt numbers ("512/Ambala",
+#         "108/AMB"), names after EASI / "Si", and "mercy appeal" kept (2026-12-11).
 LABEL org.opencontainers.image.title="skald-fta" \
-      org.opencontainers.image.version="1.4.0" \
+      org.opencontainers.image.version="1.5.0" \
       org.opencontainers.image.source="https://github.com/datakaveri/Grievance-data-anonymization"
 
 # Create the mount points. These are absolute paths under /, NOT /app/app —
