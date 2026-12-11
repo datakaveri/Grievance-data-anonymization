@@ -68,6 +68,20 @@ class GenericRules(RuleTest):
         self.assertIgnores("PERSON", ["Nareshpur village"], options)
         self.assertIgnores("PERSON", ["sh Naresh CA"])  # no deny list configured
 
+    def test_us_phone_numbers(self):
+        # 2026-12-11 sample: a relative's number abroad, written the North American way.
+        self.assertCatches("Phone_Number", [
+            ("सुरेश कुमार ( 1(111) 111-1111) 4", "1(111) 111-1111"),
+            ("call +1 (415) 555-0132 today", "+1 (415) 555-0132"),
+            ("call (415) 555 0123 today", "(415) 555 0123"),
+            ("call +1 415 555 0199 today", "+1 415 555 0199"),
+            ("call 1-415-555-0199 today", "1-415-555-0199"),
+            ("call 415-555-0199 today", "415-555-0199"),
+            ("call 415.555.0199 today", "415.555.0199"),
+        ])
+        self.assertIgnores("Phone_Number", ["100 200 3000 bags", "dated 12-05-2024", "Section 91 1000 2000 300",
+                                            "415-555.0199 mixed"])
+
     def test_official_post_terms(self):
         options = ScanOptions(official_post_terms=("ACP City", "ACP City I Sonipat", "DCP/North", "SDO(PR) Hisar-2"))
         self.assertCatches("ORGANIZATION", [
@@ -226,9 +240,25 @@ class HaryanaRules(RuleTest):
             ("रमेश पुत्र सुरेश निवासी करनाल", "सुरेश"),
             ("नागरिक नेH.C. सुरेश कुमार न. 101 /पलवल", "सुरेश कुमार"),                           # dotted post
             ("A.S.I. Ramesh Kumar posted", "Ramesh Kumar"),
+            ("applicant i.e. EASI Harpreet No. 512/Ambala", "Harpreet"),                    # 2026-12-11 sample
+            ("Si Rajbir 1043/hsr Please enquire", "Rajbir"),                                # 2026-12-11 sample
         ])
         self.assertIgnores("PERSON", ["Main Road Ke House", "धर्मपाल पूर्व सरपंच के घर तक", "the BDPO office",
-                                      "Sector 7 House No. 12"])
+                                      "Sector 7 House No. 12", "ESI विभाग से", "ESI Hospital Panipat"])
+
+    def test_police_belt_numbers(self):
+        # 2026-12-11 sample: "<number>/<district>" identifies one police employee.
+        self.assertCatches("Police_Number", [
+            ("applicant i.e. EASI Harpreet No. 512/Ambala (old No. 108/AMB) against", "512/Ambala"),
+            ("applicant i.e. EASI Harpreet No. 512/Ambala (old No. 108/AMB) against", "108/AMB"),
+            ("Si Rajbir 1043/hsr Please enquire", "1043/hsr"),
+            ("नागरिक नेH.C. सुरेश कुमार न. 101 /पलवल", "101 /पलवल"),
+            ("Case of Ex SI Kartar No. 12/HAP.", "12/HAP"),
+            ("Const. Mohan 77/Charkhi Dadri ne", "77/Charkhi Dadri"),
+            ("Ex. ASI Raj Kumar No. 180/SPT, s", "180/SPT"),
+        ])
+        self.assertIgnores("Police_Number", ["page 12/30", "Ambala/Karnal road", "Sector 12 Ambala",
+                                             "12/Ambalavi", "2024/25 session", "ward 7/AMBER"])
 
     def test_haryana_record_words(self):
         self.assertEqual(found("Restoration of DSS No. 134, Sector 25", "Reference_Number"), ["134"])

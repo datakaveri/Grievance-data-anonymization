@@ -94,7 +94,10 @@ STRONG_REFERENCE_KEYWORDS: Tuple[str, ...] = ()
 #   "kindly undetake" — PERSON (#14); "undetake" is a typo no dictionary knows.
 # Cost: a person or place called just "Mark" or "Milk" is no longer redacted.
 # Remove an entry once a general rule handles it.
-NER_ALLOW_TERMS: Tuple[str, ...] = ("Milk", "Mark", "kindly undetake")
+#   "mercy appeal"    — ORGANIZATION in "in connection with mercy appeal preferred
+#                       by the applicant" (2026-12-11 sample): a service-appeal
+#                       term in police complaints, never an organisation.
+NER_ALLOW_TERMS: Tuple[str, ...] = ("Milk", "Mark", "kindly undetake", "mercy appeal")
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 4. Complaint number
@@ -208,6 +211,37 @@ class NameNextToTriggerRule:
         return (words[-1].start(), words[0].end()) if words else None
 
 
+# Police belt number: the number a police employee is known by, written
+# "<number>/<district>" — "512/Ambala", "108/AMB", "1043/hsr", "101 /पलवल",
+# "12/HAP" (Haryana Armed Police). It identifies one officer as surely as a
+# name, so it is blanked like a phone number ("*"), not hashed.
+# The district part is a full Haryana district or police-district name (English
+# or Hindi) or one of the short forms seen in the data (hardcoded: AMB, HSR,
+# HAP, SPT; add others as review finds them). Any case; a space around "/" allowed.
+#   catches:  "No. 512/Ambala", "(old No. 108/AMB)", "Si Rajbir 1043/hsr",
+#             "न. 101 /पलवल", "Kartar No. 12/HAP.", "Raj Kumar No. 180/SPT"
+#   ignores:  "page 12/30", "Ambala/Karnal", "Sector 12 Ambala", "12/Ambalavi"
+_HARYANA_DISTRICTS_EN = (
+    "Ambala|Bhiwani|Charkhi\\s?Dadri|Dadri|Faridabad|Fatehabad|Gurugram|Gurgaon|Hisar|Hissar"
+    "|Jhajjar|Jind|Kaithal|Karnal|Kurukshetra|Mahendragarh|Narnaul|Nuh|Mewat|Palwal|Panchkula"
+    "|Panipat|Rewari|Rohtak|Sirsa|Sonipat|Sonepat|Yamunanagar|Hansi|Dabwali"
+)
+_HARYANA_DISTRICTS_HI = (
+    "अंबाला|अम्बाला|भिवानी|चरखी\\s?दादरी|दादरी|फरीदाबाद|फतेहाबाद|गुरुग्राम|गुड़गांव|गुडगांव|हिसार"
+    "|झज्जर|जींद|जीन्द|कैथल|करनाल|कुरुक्षेत्र|महेंद्रगढ़|महेन्द्रगढ़|नारनौल|नूंह|मेवात|पलवल|पंचकूला"
+    "|पानीपत|रेवाड़ी|रोहतक|सिरसा|सोनीपत|यमुनानगर|हांसी|डबवाली"
+)
+_POLICE_SHORT_FORMS = "AMB|HSR|HAP|SPT"
+POLICE_NUMBER = RegexRule(
+    "Police_Number",
+    re.compile(
+        r"(?<![\w/])\d{1,5}\s?/\s?"
+        rf"(?:(?i:{_HARYANA_DISTRICTS_EN}|{_POLICE_SHORT_FORMS})(?![A-Za-z0-9])"
+        rf"|(?:{_HARYANA_DISTRICTS_HI})(?![\u0900-\u097F]))"
+    ),
+)
+
+
 # Relation markers: S/o, D/o, W/o, H/o, C/o (any case, "S.O.", "S /o"), "son of",
 # Hindi पुत्र / पुत्री / पत्नी / पति. A name follows (up to 3 words, any case:
 # after S/o a lowercase word is still a name) and usually precedes one (up to 3
@@ -220,13 +254,15 @@ _RELATION = re.compile(
 NAME_AFTER_RELATION = NameNextToTriggerRule(_RELATION, "after", 3, capitalised=False)
 NAME_BEFORE_RELATION = NameNextToTriggerRule(_RELATION, "before", 3, capitalised=True)
 
-# Posts usually written before a person's name: police ranks (SI, ASI, HC, EHC,
+# Posts usually written before a person's name: police ranks (SI, "Si", ASI, HC, EHC,
+# and the exempted rank EASI: "EASI Harpreet No. ...", 2026-12-11 sample. Not ESI:
+# in this data it is mostly Employees' State Insurance ("ESI विभाग", "ESI hospital");
 # with or without dots: "H.C. संदीप कुमार", archive_grievances line 7; Const., Inspector), village offices (Sarpanch, Panch, Patwari, Numberdar,
 # Gram Sachiv) and their Hindi forms, optionally "Ex"/"पूर्व". Up to 2 words.
 # Posts written with a PLACE ("SHO PS Sadar", "BDPO Morni") are not here; the
 # configs' official_post_terms cover those.
 _POST_BEFORE_NAME = re.compile(
-    r"(?<![A-Za-z])(?:(?i:ex)[-\s]?)?(?:S\.?I\.?|A\.?S\.?I\.?|H\.?C\.?|E\.?H\.?C\.?|(?i:const\.?|constable|inspector|insp\.|sarpanch|panch|"
+    r"(?<![A-Za-z])(?:(?i:ex)[-\s]?)?(?:E\.?A\.?S\.?I\.?|S\.?I\.?|Si\.?|A\.?S\.?I\.?|H\.?C\.?|E\.?H\.?C\.?|(?i:const\.?|constable|inspector|insp\.|sarpanch|panch|"
     r"patwari|numberdar|lambardar|gram\s+sachiv))(?![A-Za-z])"
     r"|(?<![ऀ-ॿ])(?:पूर्व\s+)?(?:सरपंच|पंच|पटवारी|ग्राम\s+सचिव|हवलदार|सिपाही|मुख्य\s+सिपाही|"
     r"उप\s+निरीक्षक|सहायक\s+उप\s+निरीक्षक|निरीक्षक|नंबरदार|नम्बरदार|लंबरदार)(?![ऀ-ॿ])"

@@ -41,6 +41,7 @@ DISPLAY_NAMES: Dict[str, str] = {
     "ABHA": "ABHA Health ID",
     "UPI_ID": "UPI ID",
     "Complaint_ID": "Complaint Number",
+    "Police_Number": "Police Belt Number",
     "Ration_Card": "Ration Card Number",
     "Bundle_Identifier": "Identifier stated in the FHIR bundle",
 }
