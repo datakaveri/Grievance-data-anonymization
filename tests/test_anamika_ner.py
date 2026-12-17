@@ -227,3 +227,21 @@ def test_fetch_keeps_the_sas_query_on_every_file_url(tmp_path):
 
     modelstore.fetch_model("https://acct.blob.core.windows.net/c/models/?sv=1&sig=abc", tmp_path / "cache", pin, download)
     assert seen and all(u.endswith("?sv=1&sig=abc") and "/models/" in u and "/?" not in u for u in seen)
+
+
+def test_actor_module_imports_without_torch_or_transformers():
+    """The Ray head names NerActor but must run without torch (contracts/fhir-ner.md section 2)."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\n"
+        "class Block:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name.split('.')[0] in ('torch', 'transformers'):\n"
+        "            raise ImportError('blocked ' + name)\n"
+        "sys.meta_path.insert(0, Block())\n"
+        "import anamika_ner, anamika_ner.actor\n"
+        "assert not {'torch', 'transformers'} & set(sys.modules)\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
