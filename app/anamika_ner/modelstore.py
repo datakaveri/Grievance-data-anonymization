@@ -16,11 +16,13 @@ digests only.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import shutil
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
@@ -28,6 +30,8 @@ from .types import NerError
 
 MANIFEST_NAME = "model-manifest.json"
 _CHUNK = 1 << 20
+_PARALLEL_FILES = 4      # model files fetched at once
+_RANGE_STREAMS = 8       # parallel ranged GETs within one file (azure-storage-blob max_concurrency)
 
 # download(blob_url, destination_path): the one place that touches Azure, so
 # tests (and any other storage) replace it.
@@ -119,7 +123,9 @@ def azure_blob_download(blob_url: str, dest: Path) -> None:
 
         client = BlobClient.from_blob_url(blob_url, credential=DefaultAzureCredential())
     with open(dest, "wb") as fh:
-        client.download_blob().readinto(fh)
+        # One stream per file is slow over a long round trip (a peer-pod VM reaches Blob through its worker):
+        # the SDK splits the blob into ranges and fetches them in parallel.
+        client.download_blob(max_concurrency=_RANGE_STREAMS).readinto(fh)
 
 
 def fetch_model(
@@ -136,29 +142,37 @@ def fetch_model(
     a cached copy is re-verified every time (a cache is local disk, which is not
     trusted either). Files land in a temp directory and are renamed into place
     only once the whole set verifies.
+
+    One fetch per cache directory and pin at a time (a file lock): the NER
+    actors of one VM, and the pod's prefetch, share the cache. Without the lock
+    each downloaded the whole set at once and all but the first failed to rename
+    theirs into place. The files are fetched in parallel.
     """
     download = download or azure_blob_download
-    root = Path(cache_dir) / expected_sha256.lower()
-    if root.is_dir():
-        try:
-            return verify_model_dir(root, expected_sha256)
-        except NerError:
-            shutil.rmtree(root, ignore_errors=True)  # damaged or tampered cache: start over
-    base, _, query = blob_ref.partition("?")  # the ref may end in a "?<SAS>" that every file URL must carry
-    base = base.rstrip("/")
-    suffix = f"?{query}" if query else ""
     Path(cache_dir).mkdir(parents=True, exist_ok=True)
-    tmp = Path(tempfile.mkdtemp(prefix=".fetch-", dir=cache_dir))
-    try:
-        download(f"{base}/{MANIFEST_NAME}{suffix}", tmp / MANIFEST_NAME)
-        files = _read_manifest(tmp, expected_sha256)
-        for name in files:
-            target = tmp / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            download(f"{base}/{name}{suffix}", target)
-        verify_model_dir(tmp, expected_sha256)
-        os.replace(tmp, root)
-    except BaseException:
-        shutil.rmtree(tmp, ignore_errors=True)
-        raise
-    return root
+    root = Path(cache_dir) / expected_sha256.lower()
+    with open(Path(cache_dir) / f".{expected_sha256.lower()}.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)   # released when the file closes
+        if root.is_dir():
+            try:
+                return verify_model_dir(root, expected_sha256)
+            except NerError:
+                shutil.rmtree(root, ignore_errors=True)  # damaged or tampered cache: start over
+        base, _, query = blob_ref.partition("?")  # the ref may end in a "?<SAS>" that every file URL must carry
+        base = base.rstrip("/")
+        suffix = f"?{query}" if query else ""
+        tmp = Path(tempfile.mkdtemp(prefix=".fetch-", dir=cache_dir))
+        try:
+            download(f"{base}/{MANIFEST_NAME}{suffix}", tmp / MANIFEST_NAME)
+            files = list(_read_manifest(tmp, expected_sha256))
+            for name in files:
+                (tmp / name).parent.mkdir(parents=True, exist_ok=True)
+            with ThreadPoolExecutor(max_workers=max(1, min(_PARALLEL_FILES, len(files)))) as pool:
+                for f in [pool.submit(download, f"{base}/{name}{suffix}", tmp / name) for name in files]:
+                    f.result()
+            verify_model_dir(tmp, expected_sha256)
+            os.replace(tmp, root)
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+        return root

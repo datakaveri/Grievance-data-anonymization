@@ -100,13 +100,35 @@ def test_fetch_from_blob_caches_and_verifies(tmp_path):
     assert not [x for x in cache.iterdir() if x.name.startswith(".fetch-")]
 
 
+def test_actors_sharing_a_cache_download_the_models_once(tmp_path):
+    """Four NER actors of one VM start together: one downloads, the others wait and use its copy."""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    d, pin = make_models(tmp_path / "pub")
+    log, lock = [], threading.Lock()
+    inner = fake_blob(d, log)
+
+    def slow(url, dest):
+        time.sleep(0.05)
+        with lock:
+            inner(url, dest)
+
+    url = "https://acct.blob.core.windows.net/c/models"
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        roots = list(pool.map(lambda _: modelstore.fetch_model(url, tmp_path / "cache", pin, slow), range(4)))
+    assert len(set(roots)) == 1 and len(log) == 3   # manifest + 2 files, once
+    assert not [x for x in (tmp_path / "cache").iterdir() if x.name.startswith(".fetch-")]
+
+
 def test_fetch_wrong_manifest_stops_before_downloading_files(tmp_path):
     d, pin = make_models(tmp_path / "pub")
     log = []
     with pytest.raises(NerError, match="pinned"):
         modelstore.fetch_model("https://a.blob.core.windows.net/c/models", tmp_path / "cache", "f" * 64, fake_blob(d, log))
     assert len(log) == 1  # only the manifest
-    assert not list((tmp_path / "cache").iterdir())
+    assert not [x for x in (tmp_path / "cache").iterdir() if not x.name.endswith(".lock")]   # the empty lock file stays
 
 
 def test_load_from_blob_ref(tmp_path):
