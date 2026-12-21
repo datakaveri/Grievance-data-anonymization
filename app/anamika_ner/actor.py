@@ -38,6 +38,7 @@ class NerActor:
         return [[span_to_dict(s) for s in per_text] for per_text in found]
 
     def redact(self, texts: Sequence[str], labels: Optional[Sequence[str]] = None,
-               min_confidence: float = 0.0, replacement: str = "[{label}]") -> List[str]:
-        policy = Policy(frozenset(labels) if labels is not None else None, min_confidence, replacement)
+               min_confidence: float = 0.0, replacement: str = "[{label}]",
+               salt: Optional[bytes] = None) -> List[str]:
+        policy = Policy(frozenset(labels) if labels is not None else None, min_confidence, replacement, salt)
         return api.redact(texts, policy, engine=self._engine)

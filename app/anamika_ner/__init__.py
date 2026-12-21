@@ -12,10 +12,10 @@ Adapters: anamika_ner.actor.NerActor (Ray), anamika_ner.spark.ner_map_in_arrow.
 from .api import apply_policy, load, redact, spans
 from .engine import Engine, RulesOnlyEngine, SkaldEngine
 from .modelstore import build_manifest, fetch_model, verify_model_dir
-from .types import NerError, Policy, Span
+from .types import LIVE, NerError, Policy, Span
 
 __all__ = [
-    "load", "spans", "redact", "apply_policy", "Span", "Policy", "NerError", "Engine",
+    "load", "spans", "redact", "apply_policy", "LIVE", "Span", "Policy", "NerError", "Engine",
     "SkaldEngine", "RulesOnlyEngine", "fetch_model", "verify_model_dir", "build_manifest",
 ]
 __version__ = "0.1.0"

@@ -6,9 +6,9 @@ import threading
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence
 
-from . import modelstore
+from . import livepolicy, modelstore
 from .engine import Engine, SkaldEngine
-from .types import NerError, Policy, Span
+from .types import LIVE, NerError, Policy, Span
 
 _default: Optional[Engine] = None
 _default_lock = threading.Lock()
@@ -69,6 +69,8 @@ def apply_policy(text: str, found: Sequence[Span], policy: Policy) -> str:
         (s for s in found if s.confidence >= policy.min_confidence and (policy.labels is None or s.label in policy.labels)),
         key=lambda s: (s.start, s.end),
     )
+    if policy.replacement == LIVE:
+        return _apply_live(text, chosen, policy)
     merged: List[list] = []
     for s in chosen:
         if merged and s.start <= merged[-1][1]:
@@ -78,6 +80,31 @@ def apply_policy(text: str, found: Sequence[Span], policy: Policy) -> str:
     out = text
     for start, end, label in reversed(merged):  # right to left keeps earlier offsets valid
         out = out[:start] + policy.replacement.replace("{label}", label) + out[end:]
+    return out
+
+
+def _apply_live(text: str, chosen: Sequence[Span], policy: Policy) -> str:
+    """Live-app policy: overlapping/touching spans become one; a span covering the
+    whole union lends its label (as skald-fta does), else the union is suppressed."""
+    groups: List[list] = []  # [start, end, [spans]]
+    for s in chosen:
+        if groups and s.start <= groups[-1][1]:
+            groups[-1][1] = max(groups[-1][1], s.end)
+            groups[-1][2].append(s)
+        else:
+            groups.append([s.start, s.end, [s]])
+    out = text
+    for start, end, members in reversed(groups):
+        mixed = len({m.label for m in members}) > 1
+        covering = [
+            m for m in members
+            if m.start <= start and m.end >= end and not (m.label in livepolicy.RETAINED_LABELS and mixed)
+        ]
+        if covering:
+            rep = livepolicy.replacement_for(covering[0].label, text[start:end], policy.salt)
+        else:
+            rep = livepolicy.REDACTED
+        out = out[:start] + rep + out[end:]
     return out
 
 

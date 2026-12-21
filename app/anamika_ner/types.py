@@ -31,11 +31,20 @@ class Policy:
     min_confidence  detections below this are ignored
     replacement     what replaces a span; "{label}" is filled in, so the default
                     gives "[PERSON]". Use "" to delete, or "***" for a flat mask.
+                    The sentinel LIVE ("live") instead applies the live app's
+                    per-label policy (livepolicy.py) to each span's own text.
+    salt            32-byte HMAC key for hashed labels in live mode; None
+                    suppresses those labels to "*".
     """
 
     labels: Optional[FrozenSet[str]] = None
     min_confidence: float = 0.0
     replacement: str = "[{label}]"
+    salt: Optional[bytes] = None
+
+
+# Policy.replacement value selecting the live single app's per-label policy.
+LIVE = "live"
 
 
 class NerError(RuntimeError):
