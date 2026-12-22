@@ -241,6 +241,28 @@ POLICE_NUMBER = RegexRule(
     ),
 )
 
+# Belt number written after the word "belt" instead of as "<number>/<district>":
+# "belt no. HC 4821", "Belt No: 512", "belt number 1043", "बेल्ट नंबर 101" (SDE FHIR
+# work, 2026-12-22: both NER engines left these in released remarks of the
+# synthetic FHIR set). A rank between the keyword and the number is skipped. Only
+# the number is the value, so the sentence still reads "belt no. HC *".
+# Suppressed like POLICE_NUMBER.
+#   catches:  "belt no. HC 4821", "Belt No: 512", "belt number 1043", "buckle no 77",
+#             "बेल्ट नंबर 101", "Belt No. ASI 2210"
+#   ignores:  "seat belt", "belt 2 times daily", "conveyor belt no damage"
+POLICE_BELT_KEYWORD = RegexRule(
+    "Police_Number",
+    re.compile(
+        r"(?:(?<![A-Za-z])(?i:belt|buckle)\s*(?i:no\.?|number|num\.?|#)"
+        r"|(?<![\u0900-\u097F])बेल्ट\s*(?:नं\.?|नंबर|संख्या))"
+        r"\s*[:.\-]?\s*"
+        r"(?:(?:E\.?A\.?S\.?I\.?|A\.?S\.?I\.?|E\.?H\.?C\.?|H\.?C\.?|S\.?I\.?|C\.?|(?i:const\.?|constable))\s*)?"
+        r"(?P<num>\d{1,6})(?![\d/])"
+    ),
+    group="num",
+    source="Contextual Regex",
+)
+
 
 # Relation markers: S/o, D/o, W/o, H/o, C/o (any case, "S.O.", "S /o"), "son of",
 # Hindi पुत्र / पुत्री / पत्नी / पति. A name follows (up to 3 words, any case:

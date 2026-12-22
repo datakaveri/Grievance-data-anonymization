@@ -46,6 +46,7 @@ _BEFORE_CONFIGURABLE: List[Rule] = [
     haryana.PPP_ID,
     haryana.COMPLAINT_ID,
     haryana.POLICE_NUMBER,
+    haryana.POLICE_BELT_KEYWORD,
     generic.PATIENT_ID,
     india.BANK_ACCOUNT,
     india.AADHAAR_LABELLED,

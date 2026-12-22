@@ -78,6 +78,8 @@ class GenericRules(RuleTest):
             ("call 1-415-555-0199 today", "1-415-555-0199"),
             ("call 415-555-0199 today", "415-555-0199"),
             ("call 415.555.0199 today", "415.555.0199"),
+            # SDE FHIR synthetic set (2026-12-22): 4 digits after the bracketed area code.
+            ("reach him on (555) 0142-3456 after 6", "(555) 0142-3456"),
         ])
         self.assertIgnores("Phone_Number", ["100 200 3000 bags", "dated 12-05-2024", "Section 91 1000 2000 300",
                                             "415-555.0199 mixed"])
@@ -259,6 +261,18 @@ class HaryanaRules(RuleTest):
         ])
         self.assertIgnores("Police_Number", ["page 12/30", "Ambala/Karnal road", "Sector 12 Ambala",
                                              "12/Ambalavi", "2024/25 session", "ward 7/AMBER"])
+
+    def test_police_belt_numbers_after_the_word_belt(self):
+        # SDE FHIR synthetic set (2026-12-22): "belt no. HC 4821" leaked through both engines.
+        self.assertCatches("Police_Number", [
+            ("Police constable belt no. HC 4821 visited to record", "4821"),
+            ("Belt No: 512 was on duty", "512"),
+            ("belt number 1043 reported", "1043"),
+            ("buckle no 77 present", "77"),
+            ("बेल्ट नंबर 101 वाले सिपाही", "101"),
+            ("Belt No. ASI 2210 attended", "2210"),
+        ])
+        self.assertIgnores("Police_Number", ["wear the seat belt", "belt 2 times daily", "conveyor belt no damage"])
 
     def test_haryana_record_words(self):
         self.assertEqual(found("Restoration of DSS No. 134, Sector 25", "Reference_Number"), ["134"])

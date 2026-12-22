@@ -28,11 +28,15 @@ from .base import RegexRule
 #   catches:  "+1 (415) 555-0132", "1(415) 555-0132", "(415) 555 0123",
 #             "+1 415 555 0199", "1-415-555-0199", "415-555-0199", "415.555.0199"
 #   ignores:  "100 200 3000 bags", "Section 91 1000 2000", "dated 12-05-2024"
+# After a bracketed area code, 3 OR 4 digits may come before the last 4:
+# "(555) 0142-3456" is a common mistyping, and the shape the synthetic FHIR NER
+# set plants (SDE FHIR work, 2026-12-22: it leaked through both engines). A
+# bracketed area code is phone-specific enough to accept it.
 US_PHONE = RegexRule(
     "Phone_Number",
     re.compile(
         r"(?<![\w+(])(?:"
-        r"(?:\+\s?1[\s.\-]?|1[\s.\-]?)?\(\s*\d{3}\s*\)\s?\d{3}[\s.\-]?\d{4}"
+        r"(?:\+\s?1[\s.\-]?|1[\s.\-]?)?\(\s*\d{3}\s*\)\s?\d{3,4}[\s.\-]?\d{4}"
         r"|\+\s?1[\s.\-]?\d{3}[\s.\-]?\d{3}[\s.\-]?\d{4}"
         r"|(?:1[\-.])?\d{3}(?P<sep>[\-.])\d{3}(?P=sep)\d{4}"
         r")(?!\d)"
